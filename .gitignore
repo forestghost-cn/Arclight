@@ -9,3 +9,6 @@ out
 .DS_Store
 next-env.d.ts
 tsconfig.tsbuildinfo
+
+# Local-only research output, not published with the repository
+docs/vendure-plugin-plan.md

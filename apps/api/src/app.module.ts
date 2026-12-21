@@ -16,6 +16,8 @@ import { PaymentsModule } from './payments/payments.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { CnPaymentsModule } from './cn-payments/cn-payments.module';
 import { PluginsModule } from './plugins/plugins.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { ApiKeysModule } from './api-keys/api-keys.module';
 import { JwtAuthGuard, RolesGuard } from './auth/auth.guard';
 import { AppController } from './app.controller';
 
@@ -37,6 +39,8 @@ import { AppController } from './app.controller';
     TaxesModule,
     CnPaymentsModule,
     PluginsModule,
+    NotificationsModule,
+    ApiKeysModule,
   ],
   controllers: [AppController],
   providers: [

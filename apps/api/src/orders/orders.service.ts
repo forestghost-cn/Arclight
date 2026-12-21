@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
-import { QueueService } from '../infra/queue.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { escapeLike, iso, num, pagination, searchTerm } from '../common/http';
 import { AuthUser } from '../common/decorators';
 
@@ -71,10 +71,12 @@ export const ORDER_STATES = [
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private readonly db: DbService,
     private readonly cache: CacheService,
-    private readonly queue: QueueService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private mapOrder(row: OrderRow) {
@@ -281,12 +283,14 @@ export class OrdersService {
 
     await this.cache.bump('dashboard');
     await this.cache.bump('catalog');
-    if (order.customer_email) {
-      await this.queue.enqueue('order.notification', {
-        code: order.code,
-        email: order.customer_email,
-        event: transition.to,
-      });
+    try {
+      await this.notifications.createForOrder(id, transition.to);
+    } catch (error) {
+      // The state change is already committed, so a mail failure must not turn
+      // a successful transition into an error response.
+      this.logger.warn(
+        `Could not queue a notification for ${order.code}: ${(error as Error).message}`,
+      );
     }
     return this.getOrder(id);
   }

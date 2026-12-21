@@ -29,7 +29,14 @@ import { useAuth } from '@/lib/auth';
 import { useToast } from '@/lib/toast';
 import { formatDate, formatDateTime, relativeTime } from '@/lib/format';
 import { useI18n, type Translate } from '@/lib/i18n';
-import type { AdminUser, Channel, GlobalSettingsResponse, RoleInfo, SystemStatus } from '@/lib/types';
+import type {
+  AdminUser,
+  ApiKey,
+  Channel,
+  GlobalSettingsResponse,
+  RoleInfo,
+  SystemStatus,
+} from '@/lib/types';
 
 const ROLE_TONE: Record<string, 'violet' | 'blue' | 'gray'> = {
   superadmin: 'violet',
@@ -516,6 +523,242 @@ function RolesTab() {
   );
 }
 
+function ApiKeysTab() {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const { data, loading, error, refetch } = useApi<{ items: ApiKey[] }>('/api-keys');
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+
+  function openCreate() {
+    setName('');
+    setRole('viewer');
+    setFormError(null);
+    setCreating(true);
+  }
+
+  async function create() {
+    setBusy(true);
+    setFormError(null);
+    try {
+      const result = await api<{ item: ApiKey; secret: string }>('/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({ name: name.trim(), role }),
+      });
+      setCreating(false);
+      setSecret(result.secret);
+      toast(t('API key created'), 'success', result.item.name);
+      refetch();
+    } catch (cause) {
+      setFormError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke() {
+    if (!revoking) return;
+    setBusy(true);
+    try {
+      await api(`/api-keys/${revoking.id}`, { method: 'DELETE' });
+      toast(t('API key revoked'), 'success', revoking.name);
+      setRevoking(null);
+      refetch();
+    } catch (cause) {
+      toast(t('Could not revoke the API key'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copySecret() {
+    if (!secret) return;
+    try {
+      await navigator.clipboard.writeText(secret);
+      toast(t('Copied to clipboard'), 'success');
+    } catch {
+      toast(t('Copy failed'), 'error');
+    }
+  }
+
+  const items = data?.items ?? [];
+
+  return (
+    <div className="space-y-4">
+      <Card className="flex flex-wrap items-center gap-3 p-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-ink">{t('API keys')}</p>
+          <p className="mt-0.5 text-[11.5px] text-muted">
+            {t('Programmatic access without sharing an administrator session.')}{' '}
+            {t('Send it as x-api-key or Authorization: Bearer <key>.')}
+          </p>
+        </div>
+        <Button variant="primary" icon="plus" onClick={openCreate}>
+          {t('Create API key')}
+        </Button>
+      </Card>
+
+      {error ? (
+        <Card>
+          <ErrorState message={error} onRetry={refetch} />
+        </Card>
+      ) : null}
+
+      <Card>
+        {loading && !data ? (
+          <TableSkeleton rows={4} columns={5} />
+        ) : items.length === 0 ? (
+          <div className="px-5 py-10 text-center">
+            <p className="text-[13px] font-medium text-ink">{t('No API keys yet')}</p>
+            <p className="mt-1 text-[12px] text-muted">
+              {t('Create a key for scripts, integrations or reporting jobs.')}
+            </p>
+          </div>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>{t('Key name')}</Th>
+                <Th>{t('Key role')}</Th>
+                <Th>{t('Last used')}</Th>
+                <Th>{t('Created by')}</Th>
+                <Th>{t('Status')}</Th>
+                <Th className="w-24" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {items.map((key) => {
+                const revoked = Boolean(key.revokedAt);
+                return (
+                  <tr key={key.id}>
+                    <Td>
+                      <p className="text-[12.5px] font-medium text-ink">{key.name}</p>
+                      <p className="font-mono text-[10.5px] text-faint">{key.keyPrefix}••••</p>
+                    </Td>
+                    <Td>
+                      <Badge tone={key.role === 'admin' ? 'blue' : 'gray'}>
+                        {key.role === 'admin' ? t('Read and write') : t('Read only')}
+                      </Badge>
+                    </Td>
+                    <Td className="text-[11.5px] text-muted">
+                      {key.lastUsedAt ? formatDateTime(key.lastUsedAt) : t('Never used')}
+                    </Td>
+                    <Td className="text-[11.5px] text-muted">{key.createdBy ?? '—'}</Td>
+                    <Td>
+                      <Badge tone={revoked ? 'red' : 'green'} dot>
+                        {revoked ? t('Revoked') : t('Active')}
+                      </Badge>
+                    </Td>
+                    <Td>
+                      {revoked ? null : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 hover:bg-rose-50"
+                          onClick={() => setRevoking(key)}
+                        >
+                          {t('Revoke')}
+                        </Button>
+                      )}
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+
+      <Modal
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={t('Create API key')}
+        description={t('The secret is shown once. Store it in your secret manager.')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setCreating(false)}>
+              {t('Cancel')}
+            </Button>
+            <Button variant="primary" loading={busy} disabled={!name.trim()} onClick={create}>
+              {t('Create API key')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Field label={t('Key name')} htmlFor="api-key-name">
+            <Input
+              id="api-key-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Reporting job"
+            />
+          </Field>
+          <Field label={t('Key role')} htmlFor="api-key-role">
+            <Select
+              id="api-key-role"
+              value={role}
+              onChange={(event) => setRole(event.target.value as 'viewer' | 'admin')}
+            >
+              <option value="viewer">{t('Read only')}</option>
+              <option value="admin">{t('Read and write')}</option>
+            </Select>
+          </Field>
+          {formError ? <p className="text-[12px] text-rose-600">{formError}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(secret)}
+        onClose={() => setSecret(null)}
+        title={t('API key created')}
+        description={t('The secret is shown once. Store it in your secret manager.')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSecret(null)}>
+              {t('Close')}
+            </Button>
+            <Button variant="primary" icon="copy" onClick={copySecret}>
+              {t('Copy key')}
+            </Button>
+          </>
+        }
+      >
+        <code className="block break-all rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-[12px] text-ink">
+          {secret}
+        </code>
+      </Modal>
+
+      <Modal
+        open={Boolean(revoking)}
+        onClose={() => setRevoking(null)}
+        title={t('Revoke {name}', { name: revoking?.name ?? '' })}
+        description={t('Revoked keys stop working immediately.')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRevoking(null)}>
+              {t('Cancel')}
+            </Button>
+            <Button variant="danger" loading={busy} onClick={revoke}>
+              {t('Revoke')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ink-soft">{revoking?.keyPrefix}••••</p>
+      </Modal>
+    </div>
+  );
+}
+
 function SystemTab() {
   const { t } = useI18n();
   const { data, loading, error, refetch } = useApi<SystemStatus>('/system/status');
@@ -886,6 +1129,7 @@ function SettingsContent() {
           { id: 'administrators', label: t('Administrators'), count: data?.items.length },
           { id: 'channels', label: t('Channels') },
           { id: 'roles', label: t('Roles') },
+          { id: 'api-keys', label: t('API keys') },
           { id: 'global', label: t('Global settings') },
           { id: 'system', label: t('System') },
         ]}
@@ -897,6 +1141,7 @@ function SettingsContent() {
       {tab === 'administrators' ? <AdministratorsTab /> : null}
       {tab === 'channels' ? <ChannelsTab /> : null}
       {tab === 'roles' ? <RolesTab /> : null}
+      {tab === 'api-keys' ? <ApiKeysTab /> : null}
       {tab === 'system' ? <SystemTab /> : null}
 
       <p className="flex items-center gap-1.5 pt-1 text-[10.5px] text-faint">

@@ -299,4 +299,39 @@ CREATE TABLE IF NOT EXISTS plugin (
 );
 
 CREATE INDEX IF NOT EXISTS idx_plugin_installed ON plugin(installed);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id serial PRIMARY KEY,
+  order_id integer REFERENCES shop_order(id) ON DELETE SET NULL,
+  order_code text,
+  recipient text NOT NULL,
+  template text NOT NULL,
+  subject text NOT NULL,
+  body_html text NOT NULL,
+  status text NOT NULL DEFAULT 'queued',
+  error text,
+  attempts integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_outbox_created ON email_outbox(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status);
+CREATE INDEX IF NOT EXISTS idx_email_outbox_order ON email_outbox(order_id);
+
+CREATE TABLE IF NOT EXISTS api_key (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  key_prefix text NOT NULL,
+  key_hash text NOT NULL UNIQUE,
+  role text NOT NULL DEFAULT 'viewer',
+  enabled boolean NOT NULL DEFAULT true,
+  created_by text,
+  last_used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_key_hash ON api_key(key_hash);
+CREATE INDEX IF NOT EXISTS idx_api_key_created ON api_key(created_at DESC);
 `;

@@ -17,6 +17,39 @@ export interface Paginated<T> {
   pageCount: number;
 }
 
+export type NotificationStatus = 'queued' | 'sent' | 'failed';
+
+export interface EmailNotification {
+  id: number;
+  orderId: number | null;
+  orderCode: string | null;
+  recipient: string;
+  template: string;
+  subject: string;
+  status: NotificationStatus;
+  error: string | null;
+  attempts: number;
+  createdAt: string | null;
+  sentAt: string | null;
+}
+
+export interface EmailNotificationDetail extends EmailNotification {
+  bodyHtml: string;
+}
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  role: 'admin' | 'viewer';
+  enabled: boolean;
+  createdBy: string | null;
+  lastUsedAt: string | null;
+  createdAt: string | null;
+  revokedAt: string | null;
+}
+
+
 export interface ProductListItem {
   id: number;
   name: string;

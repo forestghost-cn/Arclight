@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthService } from './auth.service';
+import { ApiKeysService, API_KEY_PREFIX } from '../api-keys/api-keys.service';
 import { IS_PUBLIC_KEY, ROLES_KEY, AuthUser } from '../common/decorators';
 
 export const SESSION_COOKIE = 'va_session';
@@ -9,6 +10,7 @@ export const SESSION_COOKIE = 'va_session';
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly auth: AuthService,
+    private readonly apiKeys: ApiKeysService,
     private readonly reflector: Reflector,
   ) {}
 
@@ -23,12 +25,28 @@ export class JwtAuthGuard implements CanActivate {
     const header: string | undefined = request.headers?.authorization;
     const bearer = header?.startsWith('Bearer ') ? header.slice(7) : null;
     const token: string | null = request.cookies?.[SESSION_COOKIE] ?? bearer;
-    if (!token) throw new UnauthorizedException('Not authenticated');
+
+    // API keys are accepted via `x-api-key` or `Authorization: Bearer ak_…`.
+    const apiKey =
+      token?.startsWith(API_KEY_PREFIX) === true
+        ? token
+        : this.readApiKey(request);
+    if (!token || token.startsWith(API_KEY_PREFIX)) {
+      const user = apiKey ? await this.apiKeys.authenticate(apiKey) : null;
+      if (!user) throw new UnauthorizedException('Not authenticated');
+      request.user = user;
+      return true;
+    }
 
     const user = await this.auth.verifyToken(token);
     if (!user) throw new UnauthorizedException('Your session expired, please sign in again');
     request.user = user;
     return true;
+  }
+
+  private readApiKey(request: { headers?: Record<string, unknown> }): string | null {
+    const headerValue = request.headers?.['x-api-key'];
+    return typeof headerValue === 'string' && headerValue.trim() ? headerValue.trim() : null;
   }
 }
 

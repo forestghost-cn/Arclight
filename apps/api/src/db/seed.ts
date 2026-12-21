@@ -914,6 +914,17 @@ export async function seedReferenceData(db: DbService): Promise<void> {
       false,
       false,
     ],
+    [
+      'email-notifications',
+      'Transactional email',
+      'Render order lifecycle emails into an outbox that can be reviewed and resent.',
+      '1.0.0',
+      'Arclight',
+      'operations',
+      true,
+      true,
+      true,
+    ],
   ];
   for (const row of pluginRows) {
     await db.query(

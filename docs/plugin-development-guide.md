@@ -205,7 +205,24 @@ await this.cache.bump('suppliers');
 await this.queue.enqueue('supplier.sync', { supplierId: id });
 ```
 
-在 `apps/api/src/infra/queue.service.ts` 的 `handle()` 中新增 case。未配置 Redis 时任务在进程内消费；失败会自动重试最多 3 次。
+插件在自己的 `onModuleInit` 中注册处理器，无需修改 `queue.service.ts`：
+
+```ts
+import { Injectable, OnModuleInit } from '@nestjs/common';
+
+@Injectable()
+export class SuppliersService implements OnModuleInit {
+  constructor(private readonly queue: QueueService) {}
+
+  onModuleInit(): void {
+    this.queue.registerHandler('supplier.sync', async (payload) => {
+      // payload 来自 enqueue 的第二个参数
+    });
+  }
+}
+```
+
+未配置 Redis 时任务在进程内消费；失败会自动重试最多 3 次（处理器抛错即视为失败）。未注册处理器的任务类型会落到 `handle()` 的默认日志分支。参考实现：`apps/api/src/notifications/notifications.service.ts`。
 
 ### 2.6 注册到插件目录
 

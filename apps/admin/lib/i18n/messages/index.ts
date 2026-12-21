@@ -13,6 +13,8 @@ import groups from './groups';
 import settings from './settings';
 import cnPayments from './cnPayments';
 import plugins from './plugins';
+import notifications from './notifications';
+import apiKeys from './apiKeys';
 
 const zhMessages: Record<string, string> = {
   ...common,
@@ -30,6 +32,8 @@ const zhMessages: Record<string, string> = {
   ...settings,
   ...cnPayments,
   ...plugins,
+  ...notifications,
+  ...apiKeys,
 };
 
 export { zhMessages };

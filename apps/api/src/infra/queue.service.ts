@@ -14,9 +14,12 @@ export interface QueueJob {
 
 const MAX_ATTEMPTS = 3;
 
+export type JobHandler = (payload: Record<string, unknown>) => Promise<void>;
+
 @Injectable()
 export class QueueService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(QueueService.name);
+  private readonly handlers = new Map<string, JobHandler>();
   private timer: NodeJS.Timeout | null = null;
   private draining = false;
   private processed = 0;
@@ -24,6 +27,14 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
   private recent: Array<QueueJob & { status: 'processed' | 'failed'; finishedAt: string }> = [];
 
   constructor(private readonly store: RedisService) {}
+
+  /**
+   * Lets feature modules own their job types instead of growing the `handle()`
+   * switch. Registering the same type twice replaces the previous handler.
+   */
+  registerHandler(type: string, handler: JobHandler): void {
+    this.handlers.set(type, handler);
+  }
 
   onModuleInit(): void {
     this.timer = setInterval(() => {
@@ -78,6 +89,11 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handle(job: QueueJob): Promise<void> {
+    const handler = this.handlers.get(job.type);
+    if (handler) {
+      await handler(job.payload);
+      return;
+    }
     switch (job.type) {
       case 'order.notification':
         this.logger.log(

@@ -42,7 +42,10 @@ const NAV_SECTIONS: Array<{
   },
   {
     label: 'Sales',
-    items: [{ href: '/orders/', label: 'Orders', icon: 'cart' }],
+    items: [
+      { href: '/orders/', label: 'Orders', icon: 'cart' },
+      { href: '/notifications/', label: 'Notifications', icon: 'mail' },
+    ],
   },
   {
     label: 'Marketing',
@@ -62,6 +65,7 @@ const NAV_SECTIONS: Array<{
       { href: '/payments/', label: 'Payment methods', icon: 'card' },
       { href: '/taxes/', label: 'Taxes', icon: 'sliders' },
       { href: '/plugins/', label: 'Plugins', icon: 'puzzle' },
+      { href: '/settings/?tab=api-keys', label: 'API keys', icon: 'lock', tab: 'api-keys' },
       { href: '/settings/?tab=global', label: 'Global settings', icon: 'settings', tab: 'global' },
       { href: '/settings/?tab=administrators', label: 'Administrators', icon: 'shield', tab: 'administrators' },
       { href: '/settings/?tab=channels', label: 'Channels', icon: 'layers', tab: 'channels' },
@@ -78,6 +82,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/collections': 'Collections',
   '/assets': 'Assets',
   '/orders': 'Orders',
+  '/notifications': 'Notifications',
   '/promotions': 'Promotions',
   '/customers': 'Customers',
   '/customer-groups': 'Customer groups',

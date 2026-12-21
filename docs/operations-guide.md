@@ -121,8 +121,8 @@ openssl rand -hex 32
 
 - 列表：状态标签页（含各状态计数）、搜索订单号/客户邮箱/姓名、分页。
 - 详情抽屉：商品行、金额（小计/运费/税费/合计）、客户信息、收货地址、支付与履约状态、操作时间线。
-- 状态流转：按「等待付款 → 授权 → 结算 → 发货 → 送达」推进；任意未完结订单可取消。流转会写入审计事件并向客户队列投递通知任务。
-- 下单时按订单行扣减库存，取消已下单订单时回补；状态并发变更会提示「订单已变更，请刷新重试」。
+- 状态流转：按「等待付款 → 授权 → 结算 → 发货 → 送达」推进；任意未完结订单可取消。流转会写入审计事件，并在「交易邮件」插件启用时为客户生成通知邮件。
+- 下单（置为「等待付款」）时按订单行扣减库存，取消已下单订单时回补；状态并发变更会提示「订单已变更，请刷新重试」。
 
 ### 3.7 促销（Promotions）
 
@@ -140,6 +140,7 @@ openssl rand -hex 32
 
 - 维护名称、code、计算方式（固定运费 / 免运费 / 按重量）、费率、最低订单额、预计时效、启用状态。
 - 免运费时费率输入被禁用。
+- 当前运费为配置项：订单金额不随配送方式重算，「按重量」也因变体没有重量字段而只作分类记录。
 
 ### 3.10 支付方式（Payment methods）
 
@@ -182,17 +183,40 @@ openssl rand -hex 32
 ### 3.11 税费（Taxes）
 
 - 两个标签页：税分类与税率。
-- 税分类可设默认分类；税率绑定分类并填写百分比，可限定国家/地区。
+- 税分类可设默认分类；税率绑定分类并填写百分比，并可从固定区域列表中选择适用区域。
+- 区域目前仅作记录，税率不会按订单收货地址自动匹配（见 [偏离检查报告](./vendure-alignment-report.md) 第 2.7 节）。
 
 ### 3.12 设置（Settings）
 
 | 标签 | 内容 |
 | --- | --- |
 | 全局设置 | 店铺名称/描述、客服邮箱与电话、默认货币与语言、订单号前缀、库存追踪开关与缺货阈值、是否允许缺货下单 |
-| 管理员 | 管理员列表、邀请（邮箱 + 角色 + 临时密码 ≥ 8 位）、编辑、禁用、删除；系统始终保留至少一名启用状态的 superadmin |
+| 管理员 | 管理员列表、新建（邮箱 + 角色 + 临时密码 ≥ 8 位）、编辑、禁用、删除；系统始终保留至少一名启用状态的 superadmin |
 | 渠道 | 渠道名称、货币、默认语言、含税定价、客服邮箱、描述 |
 | 角色 | superadmin / admin / viewer 的权限说明（只读） |
+| API 密钥 | 为脚本或集成创建只读/读写密钥，显示前缀与最近使用时间，可撤销；明文只在创建时返回一次 |
 | 系统 | 数据库驱动与连通性、缓存模式、队列统计、数据量、运行时版本/内存/uptime、队列最近任务 |
+
+#### API 密钥（API keys）
+
+- 入口：设置页「API keys」标签，或侧边栏「配置 → API keys」。
+- 创建时选择角色：`Read only`（viewer）或 `Read and write`（admin）；密钥不能是 superadmin。
+- 明文形如 `ak_<48 位十六进制>`，**只在创建弹窗中显示一次**；列表仅展示前 11 个字符。
+- 撤销后立即失效（下次请求返回 401），记录保留用于审计。
+- 调用方式（二选一，无需 Cookie）：
+
+```bash
+curl -H "x-api-key: ak_xxxxxxxx" http://localhost:3001/api/orders
+curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
+```
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/api-keys` | admin | 密钥列表（不含明文与哈希） |
+| `POST /api/api-keys` | admin | `{"name": "...", "role": "viewer" \| "admin"}`，返回 `{ item, secret }` |
+| `DELETE /api/api-keys/:id` | admin | 撤销密钥（重复撤销返回 400） |
 
 ### 3.13 插件（Plugins）
 
@@ -207,7 +231,7 @@ openssl rand -hex 32
 | 卸载（Uninstall） | 二次确认后清除安装状态与启用状态；内置插件不显示卸载按钮 |
 | 插件功能 | 例如 `Order CSV export` 启用后卡片上出现「Download orders CSV」下载按钮 |
 
-内置插件 `Alipay / WeChat Pay`（`cn-payments`）不可卸载：停用后创建支付宝/微信支付意图会直接返回 400，并提示到插件页启用。
+内置插件 `Alipay / WeChat Pay`（`cn-payments`）不可卸载：停用后创建支付宝/微信支付意图会直接返回 400，并提示到插件页启用。内置插件 `Transactional email`（`email-notifications`）停用后不再生成订单通知邮件。
 
 接口：
 
@@ -220,6 +244,29 @@ openssl rand -hex 32
 | `GET /api/plugins/csv-export/orders.csv` | admin | 导出最近 1000 条订单；插件未启用返回 400 |
 
 如何新增一个插件，见 [插件开发指引](./plugin-development-guide.md) 的「注册插件目录」小节。
+
+### 3.14 通知邮件（Notifications）
+
+位于侧边栏「销售 → Notifications」，展示由订单流转生成的交易邮件（对应内置插件 `email-notifications`）。
+
+| 能力 | 说明 |
+| --- | --- |
+| 自动生成 | 订单进入「等待付款 / 授权 / 结算 / 发货 / 送达 / 取消」时，按事件选择模板并写入出站箱 |
+| 模板 | `order-confirmation`、`payment-authorized`、`payment-settled`、`order-shipped`、`order-delivered`、`order-cancelled` |
+| 状态 | `queued`（排队）、`sent`（已发送）、`failed`（失败），可按状态与收件人/主题/订单号筛选 |
+| 预览 | 抽屉中展示主题、模板、尝试次数、发送时间与邮件正文（沙箱 iframe） |
+| 重发 | 重新入队并投递，尝试次数累加 |
+| 插件门控 | 插件停用后不再生成新邮件，重发返回 400；历史记录仍可查看 |
+
+> 当前投递为**模拟发送**：队列处理器把记录置为 `sent` 并写入 `sent_at`，不会访问 SMTP 服务器。接入 `nodemailer` 后可替换 `NotificationsService.deliver()`。
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/notifications` | 登录用户 | 列表（`status`、`search`、`page`、`pageSize`），返回状态计数与插件是否启用 |
+| `GET /api/notifications/:id` | 登录用户 | 详情，含 `bodyHtml` |
+| `POST /api/notifications/:id/resend` | admin | 重新入队；插件停用返回 400 |
 
 ---
 
@@ -309,5 +356,10 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | POST | `/api/plugins/:key/install` / `uninstall` | 安装 / 卸载插件 |
 | PATCH | `/api/plugins/:key` | 启用 / 停用插件 |
 | GET | `/api/plugins/csv-export/orders.csv` | 导出订单 CSV（需该插件启用） |
+| GET | `/api/notifications` | 交易邮件列表（`status`、`search`） |
+| GET | `/api/notifications/:id` | 邮件详情（含正文 HTML） |
+| POST | `/api/notifications/:id/resend` | 重发邮件（需 admin） |
+| GET/POST | `/api/api-keys` | API 密钥列表 / 创建（需 admin，明文仅返回一次） |
+| DELETE | `/api/api-keys/:id` | 撤销 API 密钥（需 admin） |
 
-所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。
+所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。除登录与健康检查外，`x-api-key` 或 `Authorization: Bearer ak_…` 也可作为凭证，权限由密钥角色决定。
