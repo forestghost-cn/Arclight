@@ -1,0 +1,242 @@
+# Arclight 操作手册
+
+本手册面向部署与日常使用 Arclight 管理端的运营、运维人员。内容覆盖环境准备、启动、各模块操作、多语言切换、部署与故障排查。
+
+- 技术栈：NestJS 11（API）+ Next.js 15（管理端静态导出）+ PostgreSQL 或内置 PGlite + Redis（可选）
+- 单进程形态：Nest 同时提供 `/api/*` 与管理端静态站点，默认端口 `3001`
+
+---
+
+## 1. 安装与启动
+
+### 1.1 环境要求
+
+| 依赖 | 版本 | 说明 |
+| --- | --- | --- |
+| Node.js | ≥ 20 | 生产运行与构建都需要 |
+| npm | ≥ 10 | 使用仓库内 `package-lock.json` |
+| PostgreSQL | 可选 | 不配置时自动使用嵌入式 PGlite |
+| Redis | 可选 | 不配置时使用进程内缓存与队列 |
+
+### 1.2 本地启动
+
+```bash
+npm ci
+npm run build          # 编译 API + 导出管理端并复制到 apps/api/dist/public
+npm start              # 启动 http://localhost:3001
+```
+
+开发模式（API 与前端热更新）：
+
+```bash
+npm run dev            # tsc watch + node --watch + next dev
+npm run dev:api        # 只跑 API
+npm run dev:admin      # 只跑管理端（3000 端口，API 走 3001）
+```
+
+### 1.3 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3001` | HTTP 监听端口 |
+| `HOST` | `0.0.0.0` | 监听地址 |
+| `NODE_ENV` | `development` | `production` 时启用安全默认值 |
+| `JWT_SECRET` | 仅开发有默认值 | **生产必须设置**，≥ 32 字符，缺失会拒绝启动 |
+| `DATABASE_URL` | 空 | 例如 `postgres://user:pass@host:5432/db?sslmode=require`；留空用 PGlite |
+| `PGLITE_DIR` | 生产 `/tmp/arclight/pgdata`，开发 `./.data/pgdata` | PGlite 数据目录 |
+| `REDIS_URL` | 空 | 留空时使用进程内缓存/队列 |
+| `SEED_DEMO_DATA` | 开发 `true`，生产 `false` | 是否写入演示数据与演示账号 |
+| `ADMIN_DIST` | `apps/api/dist/public` | 管理端静态文件目录 |
+| `CORS_ORIGINS` | `http://localhost:3000` | 允许的跨域来源，逗号分隔 |
+| `COOKIE_SECURE` | 生产 `true` | 会话 Cookie 是否仅 HTTPS |
+
+生成密钥：
+
+```bash
+openssl rand -hex 32
+```
+
+### 1.4 数据库初始化
+
+启动时会自动执行 `apps/api/src/db/schema.ts` 中的建表语句（`IF NOT EXISTS`，可重复执行）。当 `SEED_DEMO_DATA=true` 时，会在服务监听后于后台写入演示数据（商品、订单、客户、渠道、支付/配送/税率等），因此冷启动不会阻塞健康检查。
+
+---
+
+## 2. 登录与语言
+
+1. 打开 `http://<host>:<port>/`，未登录会跳转 `/login/`。
+2. 演示环境默认账号：`admin@arclight.dev` / `admin1234`（superadmin）。另有 `ops@arclight.dev`（admin）与 `analyst@arclight.dev`（viewer），密码相同。
+3. 右上角语言按钮（显示 `EN` / `中`）可在英文与中文之间切换，选择会保存在浏览器 `localStorage`，刷新后保持。默认英文。
+
+角色权限：
+
+| 角色 | 权限 |
+| --- | --- |
+| superadmin | 全部模块，含管理员与系统页 |
+| admin | 商品、订单、客户、营销与配置的读写，不能改管理员角色 |
+| viewer | 只读；写操作会返回 403 |
+
+---
+
+## 3. 模块操作
+
+### 3.1 仪表盘
+
+- 顶部时间范围切换（近 7 / 30 / 90 天）影响全部指标。
+- 指标卡：净收入、订单数、新客户、客单价，均带环比与迷你趋势线。
+- 图表：收入折线（已支付订单）、订单状态环形图、最近订单、热销商品、低库存（≤ 8 件）、审计动态。
+- 右上「查看订单」跳转订单列表。
+
+### 3.2 商品（Products）
+
+- 列表：搜索（名称/SKU）、按集合筛选、按启用状态筛选、排序；支持分页、行内启停、批量启用/停用/删除（删除需确认，切换筛选或翻页会清空勾选）。
+- 新建：填写名称、自动生成 SKU、价格、库存后可继续在详情中补齐变体、属性与图片。
+- 详情页标签：
+  - **详情**：名称、slug、描述、集合、启用开关、精选图片。
+  - **变体**：逐行维护名称、SKU、价格、库存与启用；至少保留一个变体。
+  - **属性（Facets）**：勾选属性值，用于前台筛选。
+  - **媒体**：从资源库选择图片作为商品主图。
+- 保存失败时错误会以 toast 展示（SKU 重复会提示唯一性冲突）。
+
+### 3.3 属性（Facets）
+
+- 新建属性（如 Color/Material），在详情中添加可选值并维护 code。
+- 删除属性会连带删除其属性值，并从商品上解除绑定。
+
+### 3.4 集合（Collections）
+
+- 按名称/slug/描述维护集合，用于商品分组与列表筛选。
+- 删除集合不会删除商品，商品的集合归属会被清空。
+
+### 3.5 资源库（Assets）
+
+- 以 URL 方式登记图片资源，填写名称、URL、宽度、高度。
+- 列表显示被多少商品用作主图，可直接复制 URL 或删除。
+
+### 3.6 订单（Orders）
+
+- 列表：状态标签页（含各状态计数）、搜索订单号/客户邮箱/姓名、分页。
+- 详情抽屉：商品行、金额（小计/运费/税费/合计）、客户信息、收货地址、支付与履约状态、操作时间线。
+- 状态流转：按「等待付款 → 授权 → 结算 → 发货 → 送达」推进；任意未完结订单可取消。流转会写入审计事件并向客户队列投递通知任务。
+- 下单时按订单行扣减库存，取消已下单订单时回补；状态并发变更会提示「订单已变更，请刷新重试」。
+
+### 3.7 促销（Promotions）
+
+- 支持百分比或固定金额折扣，可限定整单或指定商品，设置生效/失效时间与使用上限。
+- 列表按状态（Active / Scheduled / Expired / Disabled）筛选，可启停、编辑、删除。
+
+### 3.8 客户与客户分组
+
+- 客户列表：搜索姓名/邮箱、按分组筛选、查看累计订单与消费额。
+- 客户抽屉：档案、地址（默认地址标记）、最近订单、所属分组。
+- 新建客户：邮箱必填且唯一；同时填写街道与城市会创建默认地址。
+- 客户分组：新建/编辑分组，抽屉内可添加或移除成员。
+
+### 3.9 配送方式（Shipping methods）
+
+- 维护名称、code、计算方式（固定运费 / 免运费 / 按重量）、费率、最低订单额、预计时效、启用状态。
+- 免运费时费率输入被禁用。
+
+### 3.10 支付方式（Payment methods）
+
+- 维护名称、code、处理器（如 `stripe-checkout`）、模式（测试/正式）、启用状态。
+
+### 3.11 税费（Taxes）
+
+- 两个标签页：税分类与税率。
+- 税分类可设默认分类；税率绑定分类并填写百分比，可限定国家/地区。
+
+### 3.12 设置（Settings）
+
+| 标签 | 内容 |
+| --- | --- |
+| 全局设置 | 店铺名称/描述、客服邮箱与电话、默认货币与语言、订单号前缀、库存追踪开关与缺货阈值、是否允许缺货下单 |
+| 管理员 | 管理员列表、邀请（邮箱 + 角色 + 临时密码 ≥ 8 位）、编辑、禁用、删除；系统始终保留至少一名启用状态的 superadmin |
+| 渠道 | 渠道名称、货币、默认语言、含税定价、客服邮箱、描述 |
+| 角色 | superadmin / admin / viewer 的权限说明（只读） |
+| 系统 | 数据库驱动与连通性、缓存模式、队列统计、数据量、运行时版本/内存/uptime、队列最近任务 |
+
+---
+
+## 4. 部署
+
+### 4.1 构建产物
+
+```bash
+npm ci
+npm run build
+```
+
+- `apps/api/dist/`：编译后的 Nest 应用，入口 `main.js`
+- `apps/api/dist/public/`：管理端静态导出（由 `scripts/copy-admin.mjs` 从 `apps/admin/out` 复制，复制前会清空目标目录）
+
+### 4.2 生产运行
+
+```bash
+NODE_ENV=production \
+JWT_SECRET=<64 位十六进制> \
+SEED_DEMO_DATA=true \
+PORT=8000 \
+node apps/api/dist/main.js
+```
+
+要点：
+
+- 平台健康检查通常请求 `/api/health`，必须让其返回 200；数据库不可用时该接口返回 503。
+- `index.html` 与静态资源分别使用 `no-cache` 与 `immutable` 缓存策略，缺失的 `/_next/*` 资源返回 404 而不是回退成 HTML。
+- 生产环境未设置 `JWT_SECRET` 时进程会拒绝启动，日志前缀为 `[Bootstrap]`。
+
+### 4.3 持久化
+
+- 使用 PGlite 时，`PGLITE_DIR` 必须指向持久卷，否则实例重启后数据丢失。
+- 使用 PostgreSQL 时无需挂载数据目录；`sslmode=verify-ca/verify-full` 会校验证书，`require` 只加密不校验。
+- 未配置 Redis 时，缓存与队列都在进程内存中（上限 5000 键）。多实例部署请配置 Redis，否则各实例缓存与限流互不可见。
+
+---
+
+## 5. 故障排查
+
+| 现象 | 排查方向 |
+| --- | --- |
+| 启动即退出，日志提示 `JWT_SECRET must be set` | 设置 ≥ 32 字符的 `JWT_SECRET` |
+| 页面白屏且控制台报 `Unexpected token '<'` | 静态资源被回退成 HTML。确认运行的是修复后的 `main.ts`，并清理浏览器缓存/强制刷新 |
+| 登录后立刻回到登录页 | 检查 `COOKIE_SECURE` 与访问协议是否一致；HTTP 环境需 `COOKIE_SECURE=false` |
+| 登录提示「尝试过多」 | 同一 IP 5 分钟内超过 12 次或同一账号超过 8 次，等待窗口过期 |
+| viewer 账号操作报 403 | 属预期行为，改用 admin 或 superadmin 账号 |
+| 仪表盘指标为空 | `SEED_DEMO_DATA` 是否为 false；或数据库中没有已支付订单 |
+| 订单流转报「订单已变更，请刷新重试」 | 另一会话已推进该订单，刷新后重试 |
+| 系统页显示缓存 `memory` | 未配置 `REDIS_URL` 或 Redis 不可达，属降级模式 |
+| 中文界面仍出现英文 | 该文案为接口数据（商品名、状态枚举以外的字段），或字典缺失；英文为兜底 |
+| 数据库慢查询 | 检查 `order_event`、`customer`、`asset`、`product(featured_asset)` 等索引是否存在（启动时自动创建） |
+
+日志定位：
+
+```bash
+# 本地
+node apps/api/dist/main.js 2>&1 | tee api.log
+
+# 只看错误与启动信息
+grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
+```
+
+---
+
+## 6. 常用接口速查
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/auth/login` | 登录，写入会话 Cookie |
+| POST | `/api/auth/logout` | 登出 |
+| GET | `/api/auth/me` | 当前用户 |
+| GET | `/api/health` | 公开健康检查（DB 不可用时 503） |
+| GET | `/api/dashboard?days=30` | 仪表盘数据 |
+| GET/POST | `/api/products` | 商品列表 / 新建 |
+| GET/PATCH/DELETE | `/api/products/:id` | 商品详情 / 更新 / 删除 |
+| POST | `/api/products/bulk` | 批量启用/停用/删除 |
+| GET | `/api/orders` | 订单列表（`state`、`search`、`page`、`pageSize`） |
+| POST | `/api/orders/:id/transitions` | 订单状态流转 |
+| GET | `/api/customers` | 客户列表（`search`、`groupId`） |
+| GET | `/api/system/status` | 系统诊断（需 admin 及以上） |
+| PATCH | `/api/global-settings` | 更新全局设置 |
+
+所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。

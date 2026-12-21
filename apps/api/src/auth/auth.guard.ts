@@ -1,0 +1,53 @@
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { AuthService } from './auth.service';
+import { IS_PUBLIC_KEY, ROLES_KEY, AuthUser } from '../common/decorators';
+
+export const SESSION_COOKIE = 'va_session';
+
+@Injectable()
+export class JwtAuthGuard implements CanActivate {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly reflector: Reflector,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const request = context.switchToHttp().getRequest();
+    const header: string | undefined = request.headers?.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : null;
+    const token: string | null = request.cookies?.[SESSION_COOKIE] ?? bearer;
+    if (!token) throw new UnauthorizedException('Not authenticated');
+
+    const user = await this.auth.verifyToken(token);
+    if (!user) throw new UnauthorizedException('Your session expired, please sign in again');
+    request.user = user;
+    return true;
+  }
+}
+
+@Injectable()
+export class RolesGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const roles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (!roles || roles.length === 0) return true;
+    const user = context.switchToHttp().getRequest().user as AuthUser | undefined;
+    if (!user) throw new UnauthorizedException('Not authenticated');
+    if (user.role === 'superadmin') return true;
+    if (!roles.includes(user.role)) {
+      throw new ForbiddenException('Your role does not allow this action');
+    }
+    return true;
+  }
+}

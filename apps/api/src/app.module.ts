@@ -1,0 +1,43 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { DbModule } from './db/db.module';
+import { InfraModule } from './infra/infra.module';
+import { AuthModule } from './auth/auth.module';
+import { CatalogModule } from './catalog/catalog.module';
+import { OrdersModule } from './orders/orders.module';
+import { CustomersModule } from './customers/customers.module';
+import { DashboardModule } from './dashboard/dashboard.module';
+import { SettingsModule } from './settings/settings.module';
+import { FacetsModule } from './facets/facets.module';
+import { AssetsModule } from './assets/assets.module';
+import { PromotionsModule } from './promotions/promotions.module';
+import { ShippingModule } from './shipping/shipping.module';
+import { PaymentsModule } from './payments/payments.module';
+import { TaxesModule } from './taxes/taxes.module';
+import { JwtAuthGuard, RolesGuard } from './auth/auth.guard';
+import { AppController } from './app.controller';
+
+@Module({
+  imports: [
+    DbModule,
+    InfraModule,
+    AuthModule,
+    CatalogModule,
+    OrdersModule,
+    CustomersModule,
+    DashboardModule,
+    SettingsModule,
+    FacetsModule,
+    AssetsModule,
+    PromotionsModule,
+    ShippingModule,
+    PaymentsModule,
+    TaxesModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
+})
+export class AppModule {}

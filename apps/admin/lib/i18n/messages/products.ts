@@ -1,0 +1,116 @@
+/** Product catalog list, detail, create drawer and delete dialogs. */
+const messages: Record<string, string> = {
+  // Create drawer
+  'New product': '新建商品',
+  'Create the product shell now — variants and media can be refined next.':
+    '先创建商品基础信息 — 变体与图片可以稍后完善。',
+  'Create product': '创建商品',
+  'Product created': '商品已创建',
+  'A product name and SKU are required.': '商品名称和 SKU 为必填项。',
+  'Product name': '商品名称',
+  'e.g. Nimbus Wireless Headphones': '例如：Nimbus 无线耳机',
+  'Short operational description': '简短的运营描述',
+  'No collection': '不归入集合',
+  'Image URL': '图片 URL',
+  'First variant': '首个变体',
+  'SKU': 'SKU',
+  'Price (USD)': '价格 (USD)',
+  'Stock on hand': '现货库存',
+
+  // Detail header
+  'Product name is required': '商品名称为必填项',
+  'Keep at least one variant': '至少保留一个变体',
+  'Product saved': '商品已保存',
+  'Could not save product': '无法保存商品',
+  'Product deleted': '商品已删除',
+  'Could not delete product': '无法删除商品',
+  'Product not found': '未找到商品',
+  'Back to products': '返回商品列表',
+  'Products': '商品',
+  'Published': '已发布',
+  'Draft': '草稿',
+  '{count} variants': '{count} 个变体',
+  '1 variant': '1 个变体',
+  'updated {date}': '更新于 {date}',
+  'Delete': '删除',
+  'Save changes': '保存更改',
+  'Cancel': '取消',
+
+  // Detail tabs
+  'Details': '详情',
+  'Variants': '变体',
+  'Facets': '属性',
+  'Media': '媒体',
+  'Name': '名称',
+  'Slug': '网址别名',
+  'Description': '描述',
+  'Used in storefront URLs. Changing it can break existing links.':
+    '用于店铺前台链接。修改后可能导致已有链接失效。',
+  'Organisation': '组织',
+  'Collection': '集合',
+  'Visible on the storefront': '在店铺前台可见',
+  'Inventory': '库存',
+  'units on hand': '件现货',
+  'Across {count} variants': '共 {count} 个变体',
+  'Each variant has its own SKU, price and stock level.': '每个变体都有独立的 SKU、价格和库存水平。',
+  'Add variant': '添加变体',
+  'Variant name': '变体名称',
+  'Price': '价格',
+  'Stock': '库存',
+  'Variant enabled': '变体已启用',
+  'Remove': '移除',
+  'No image': '暂无图片',
+  'Featured image URL': '主图 URL',
+  'The cloud runtime has no persistent disk, so media is referenced by URL.':
+    '云端运行环境没有持久磁盘，因此媒体通过 URL 引用。',
+  'Product images are stored as remote URLs. Swap in an object storage bucket (S3, R2, Supabase Storage) when you need uploads.':
+    '商品图片以远程 URL 形式保存。需要上传文件时，可接入对象存储桶（S3、R2、Supabase Storage）。',
+  'Facet values drive storefront filtering and internal segmentation.':
+    '属性值用于店铺前台筛选与内部分群。',
+  'No facets defined yet.': '尚未定义属性。',
+
+  // Delete dialogs
+  'Delete this product?': '删除此商品？',
+  'This removes the product and all of its variants. Order history keeps its own snapshot.':
+    '该操作会移除商品及其所有变体。订单历史保留自己的快照。',
+  'Delete product': '删除商品',
+  'will be permanently removed from the catalog.': '将从此商品目录中永久移除。',
+  'This action cannot be undone.': '此操作无法撤销。',
+  'and all of its variants from the catalog?': '及其所有变体？',
+
+  // List
+  'Product unpublished': '商品已取消发布',
+  'Product published': '商品已发布',
+  'Could not update product': '无法更新商品',
+  '{count} products deleted': '已删除 {count} 个商品',
+  '{count} products updated': '已更新 {count} 个商品',
+  'Bulk action failed': '批量操作失败',
+  'Manage the catalog, variants, pricing and stock.': '管理商品目录、变体、定价与库存。',
+  '{count} total': '共 {count} 个',
+  'Search name, slug or SKU…': '搜索名称、slug 或 SKU…',
+  'All collections': '全部集合',
+  'Any status': '全部状态',
+  'Newest first': '最新优先',
+  'Oldest first': '最早优先',
+  'Name A–Z': '名称 A–Z',
+  'Name Z–A': '名称 Z–A',
+  'Price low–high': '价格从低到高',
+  'Price high–low': '价格从高到低',
+  'Stock low–high': '库存从低到高',
+  'Clear': '清除',
+  '{count} selected': '已选择 {count} 个',
+  'Publish': '发布',
+  'Unpublish': '取消发布',
+  'No products match these filters': '没有符合筛选条件的商品',
+  'Try a different search term, or create a new product to get started.':
+    '试试其他搜索词，或新建一个商品开始使用。',
+  'Clear filters': '清除筛选',
+  'Product': '商品',
+  'Status': '状态',
+  'Toggle {name}': '切换 {name}',
+  'Delete selected products': '删除所选商品',
+  'Permanently delete the {count} selected products and all of their variants?':
+    '确定永久删除所选的 {count} 个商品及其全部变体？',
+};
+
+export default messages;

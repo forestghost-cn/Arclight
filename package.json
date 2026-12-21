@@ -1,0 +1,50 @@
+{
+  "name": "arclight-commerce-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Arclight Commerce — an independent commerce admin (NestJS + PostgreSQL + Redis + Next.js 15)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n compile,api,admin -c gray,cyan,magenta \"tsc -w -p apps/api/tsconfig.json\" \"node --watch apps/api/dist/main.js\" \"next dev apps/admin\"",
+    "dev:api": "concurrently -k -n compile,api -c gray,cyan \"tsc -w -p apps/api/tsconfig.json\" \"node --watch apps/api/dist/main.js\"",
+    "dev:admin": "next dev apps/admin",
+    "build": "npm run build:api && npm run build:admin",
+    "build:api": "tsc -p apps/api/tsconfig.json",
+    "build:admin": "next build apps/admin && node scripts/copy-admin.mjs",
+    "start": "node apps/api/dist/main.js",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/admin/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.2",
+    "cookie-parser": "^1.4.7",
+    "ioredis": "^5.8.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.16.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/cookie-parser": "^1.4.8",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "concurrently": "^9.1.0",
+    "next": "15.5.31",
+    "postcss": "^8.4.49",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.7.2"
+  }
+}
