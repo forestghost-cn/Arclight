@@ -92,10 +92,11 @@ openssl rand -hex 32
 - 列表：搜索（名称/SKU）、按集合筛选、按启用状态筛选、排序；支持分页、行内启停、批量启用/停用/删除（删除需确认，切换筛选或翻页会清空勾选）。
 - 新建：填写名称、自动生成 SKU、价格、库存后可继续在详情中补齐变体、属性与图片。
 - 详情页标签：
-  - **详情**：名称、slug、描述、集合、启用开关、精选图片。
+  - **详情**：名称、slug、描述、集合（可多选）、启用开关、精选图片。
   - **变体**：逐行维护名称、SKU、价格、库存与启用；至少保留一个变体。
   - **属性（Facets）**：勾选属性值，用于前台筛选。
   - **媒体**：从资源库选择图片作为商品主图。
+- 集合是**多对多**关系：一个商品可同时属于多个集合，列表中会显示全部集合标签；`product.collection_id` 仅保留第一个集合以兼容旧数据。
 - 保存失败时错误会以 toast 展示（SKU 重复会提示唯一性冲突）。
 
 ### 3.3 属性（Facets）
@@ -105,8 +106,11 @@ openssl rand -hex 32
 
 ### 3.4 集合（Collections）
 
-- 按名称/slug/描述维护集合，用于商品分组与列表筛选。
-- 删除集合不会删除商品，商品的集合归属会被清空。
+- 集合支持**多级嵌套**：在「上级集合」中选择父级即可构成层级，列表按 `父 / 子` 路径展开并缩进显示，同时给出子集合数量。
+- 新建子集合：行内「＋」按钮会预填当前行作为上级集合。
+- 父级下拉会排除自身与其所有后代，接口同样会拒绝自环与循环（400）。
+- 删除集合不会删除商品；其子集合会上移一级成为顶级集合，商品的该集合归属会被清除。
+- 接口：`GET /api/collections` 返回按路径排序的扁平列表（含 `parentId`、`depth`、`path`、`productCount`），前端据此渲染树形。
 
 ### 3.5 资源库（Assets）
 
@@ -294,6 +298,8 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | GET/POST | `/api/products` | 商品列表 / 新建 |
 | GET/PATCH/DELETE | `/api/products/:id` | 商品详情 / 更新 / 删除 |
 | POST | `/api/products/bulk` | 批量启用/停用/删除 |
+| GET/POST | `/api/collections` | 集合树形列表 / 新建（可带 `parentId`） |
+| PATCH/DELETE | `/api/collections/:id` | 更新（可改 `parentId`）/ 删除 |
 | GET | `/api/orders` | 订单列表（`state`、`search`、`page`、`pageSize`） |
 | POST | `/api/orders/:id/transitions` | 订单状态流转 |
 | GET | `/api/customers` | 客户列表（`search`、`groupId`） |

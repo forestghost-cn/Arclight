@@ -331,7 +331,21 @@ export async function seedDemoData(db: DbService): Promise<void> {
     collectionIds.set(collection.slug, Number(row!.id));
   }
 
+  // A small two-level branch so the hierarchy is visible out of the box.
+  const nestedCollections: Array<[string, string, string, string]> = [
+    ['Headphones', 'headphones', 'Over-ear and open-back models.', 'aurora-audio'],
+    ['Desk Audio', 'desk-audio', 'Speakers, DACs and nearfield monitors.', 'aurora-audio'],
+  ];
+  for (const [name, slug, description, parentSlug] of nestedCollections) {
+    const row = await db.queryOne<{ id: number }>(
+      `INSERT INTO collection (name, slug, description, parent_id) VALUES ($1, $2, $3, $4) RETURNING id`,
+      [name, slug, description, collectionIds.get(parentSlug) ?? null],
+    );
+    collectionIds.set(slug, Number(row!.id));
+  }
+
   const variants: Array<{ id: number; name: string; sku: string; price: number }> = [];
+  const productIds = new Map<string, number>();
   for (const product of PRODUCTS) {
     const createdAt = new Date(now - int(random, 10, 180) * 86400000).toISOString();
     const row = await db.queryOne<{ id: number }>(
@@ -348,6 +362,7 @@ export async function seedDemoData(db: DbService): Promise<void> {
       ],
     );
     const productId = Number(row!.id);
+    productIds.set(product.slug, productId);
     const baseSku = product.slug
       .split('-')
       .map((part) => part.slice(0, 3).toUpperCase())
@@ -372,6 +387,24 @@ export async function seedDemoData(db: DbService): Promise<void> {
         price: product.price + index * 500,
       });
     }
+  }
+
+  // Products can sit in several collections; the nested branch above owns a few.
+  const extraMemberships: Array<[string, string]> = [
+    ['nimbus-wireless-headphones', 'headphones'],
+    ['halo-open-back-headphones', 'headphones'],
+    ['echo-studio-monitors', 'desk-audio'],
+    ['loop-usb-c-dac', 'desk-audio'],
+  ];
+  for (const [productSlug, collectionSlug] of extraMemberships) {
+    const productId = productIds.get(productSlug);
+    const collectionId = collectionIds.get(collectionSlug);
+    if (!productId || !collectionId) continue;
+    await db.query(
+      `INSERT INTO product_collection (product_id, collection_id) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [productId, collectionId],
+    );
   }
 
   const customerIds: number[] = [];
@@ -596,6 +629,14 @@ export async function seedReferenceData(db: DbService): Promise<void> {
        ON CONFLICT DO NOTHING`,
     );
   }
+
+  // Product ↔ collection is many-to-many; keep the legacy single column mirrored
+  // into the join table so pre-existing rows survive the upgrade.
+  await db.query(
+    `INSERT INTO product_collection (product_id, collection_id)
+     SELECT p.id, p.collection_id FROM product p WHERE p.collection_id IS NOT NULL
+     ON CONFLICT DO NOTHING`,
+  );
 
   const assets = await db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM asset');
   if (Number(assets?.count ?? 0) === 0) {

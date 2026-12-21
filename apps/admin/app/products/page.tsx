@@ -117,7 +117,7 @@ function CreateProductDrawer({
           name: name.trim(),
           description,
           featuredAsset: asset.trim(),
-          collectionId: collectionId ? Number(collectionId) : null,
+          collectionIds: collectionId ? [Number(collectionId)] : [],
           variants: [
             {
               name: 'Default',
@@ -235,7 +235,7 @@ interface ProductForm {
   description: string;
   enabled: boolean;
   featuredAsset: string;
-  collectionId: string;
+  collectionIds: number[];
   variants: Variant[];
   facetValueIds: number[];
 }
@@ -270,7 +270,12 @@ function ProductDetailView({
       description: data.description,
       enabled: data.enabled,
       featuredAsset: data.featuredAsset ?? '',
-      collectionId: data.collectionId ? String(data.collectionId) : '',
+      collectionIds:
+        (data.collectionIds ?? []).length > 0
+          ? data.collectionIds
+          : data.collectionId
+            ? [data.collectionId]
+            : [],
       variants: data.variants.map((variant) => ({ ...variant })),
       facetValueIds: [...data.facetValueIds],
     });
@@ -310,7 +315,7 @@ function ProductDetailView({
           description: form.description,
           enabled: form.enabled,
           featuredAsset: form.featuredAsset.trim(),
-          collectionId: form.collectionId ? Number(form.collectionId) : null,
+          collectionIds: form.collectionIds,
           variants: form.variants,
           facetValueIds: form.facetValueIds,
         }),
@@ -436,19 +441,41 @@ function ProductDetailView({
                   {t('Organisation')}
                 </p>
                 <div className="mt-3 space-y-3">
-                  <Field label={t('Collection')}>
-                    <Select
-                      value={form.collectionId}
-                      onChange={(event) => patchForm({ collectionId: event.target.value })}
-                    >
-                      <option value="">{t('No collection')}</option>
-                      {collections.map((collection) => (
-                        <option key={collection.id} value={collection.id}>
-                          {collection.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <p className="text-[12px] font-medium text-ink-soft">
+                        {t('Collections')}
+                      </p>
+                      <span className="text-[10.5px] text-faint">
+                        {t('{count} selected', { count: form.collectionIds.length })}
+                      </span>
+                    </div>
+                    {collections.length === 0 ? (
+                      <p className="text-[11.5px] text-muted">{t('No collections yet')}</p>
+                    ) : (
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-white p-2">
+                        {collections.map((collection) => (
+                          <div
+                            key={collection.id}
+                            style={{ paddingLeft: collection.depth * 14 }}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <Checkbox
+                              checked={form.collectionIds.includes(collection.id)}
+                              onChange={(checked) =>
+                                patchForm({
+                                  collectionIds: checked
+                                    ? [...form.collectionIds, collection.id]
+                                    : form.collectionIds.filter((item) => item !== collection.id),
+                                })
+                              }
+                              label={collection.name}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-[12px] font-medium text-ink-soft">{t('Published')}</p>
@@ -872,7 +899,7 @@ function ProductsContent() {
               <option value="">{t('All collections')}</option>
               {collections.map((collection) => (
                 <option key={collection.id} value={collection.id}>
-                  {collection.name}
+                  {`${'— '.repeat(collection.depth)}${collection.name}`}
                 </option>
               ))}
             </Select>
@@ -993,7 +1020,17 @@ function ProductsContent() {
                       </div>
                     </Td>
                     <Td>
-                      <span className="text-[12px] text-ink-soft">{product.collectionName ?? '—'}</span>
+                      {(product.collectionNames ?? []).length === 0 ? (
+                        <span className="text-[12px] text-ink-soft">—</span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(product.collectionNames ?? []).map((name) => (
+                            <Badge key={name} tone="gray">
+                              {name}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
                     </Td>
                     <Td align="right" className="tabular-nums">
                       {product.minPrice === product.maxPrice

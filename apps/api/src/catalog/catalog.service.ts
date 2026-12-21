@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DbService } from '../db/db.service';
+import { DbService, type QueryExecutor } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
 import { QueueService } from '../infra/queue.service';
 import { escapeLike, iso, num, pagination, slugify, searchTerm } from '../common/http';
@@ -38,6 +38,32 @@ export class CatalogService {
     await Promise.all([this.cache.bump('catalog'), this.cache.bump('dashboard')]);
   }
 
+  /** Distinct collection ids from either the legacy single field or the new list. */
+  private collectionIdsFrom(dto: { collectionId?: number | null; collectionIds?: number[] }): number[] {
+    const ids = dto.collectionIds ?? (dto.collectionId != null ? [dto.collectionId] : []);
+    return [...new Set(ids)];
+  }
+
+  /** Replaces the product's collection links and keeps the legacy column on the first one. */
+  private async syncCollections(
+    query: QueryExecutor,
+    productId: number,
+    collectionIds: number[],
+  ): Promise<void> {
+    await query('DELETE FROM product_collection WHERE product_id = $1', [productId]);
+    for (const collectionId of collectionIds) {
+      await query(
+        `INSERT INTO product_collection (product_id, collection_id) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING`,
+        [productId, collectionId],
+      );
+    }
+    await query('UPDATE product SET collection_id = $1 WHERE id = $2', [
+      collectionIds[0] ?? null,
+      productId,
+    ]);
+  }
+
   async listProducts(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
     const search = searchTerm(raw.search);
@@ -69,7 +95,12 @@ export class CatalogService {
     }
     if (collectionId) {
       args.push(collectionId);
-      where.push(`p.collection_id = $${args.length}`);
+      where.push(
+        `(p.collection_id = $${args.length} OR EXISTS (
+           SELECT 1 FROM product_collection pc
+           WHERE pc.product_id = p.id AND pc.collection_id = $${args.length}
+         ))`,
+      );
     }
     if (enabled !== null) {
       args.push(enabled);
@@ -100,6 +131,23 @@ export class CatalogService {
     );
 
     const total = num(totalRow?.total);
+    const ids = rows.map((row) => num(row.id));
+    const memberships = ids.length
+      ? await this.db.query<{ product_id: number; id: number; name: string }>(
+          `SELECT pc.product_id, c.id, c.name
+           FROM product_collection pc JOIN collection c ON c.id = pc.collection_id
+           WHERE pc.product_id = ANY($1)
+           ORDER BY c.name ASC`,
+          [ids],
+        )
+      : [];
+    const namesByProduct = new Map<number, string[]>();
+    for (const row of memberships) {
+      const productId = num(row.product_id);
+      const names = namesByProduct.get(productId) ?? [];
+      names.push(String(row.name));
+      namesByProduct.set(productId, names);
+    }
     const payload = {
       items: rows.map((row) => ({
         id: num(row.id),
@@ -110,6 +158,9 @@ export class CatalogService {
         featuredAsset: row.featured_asset,
         collectionId: row.collection_id ? num(row.collection_id) : null,
         collectionName: row.collection_name,
+        collectionNames:
+          namesByProduct.get(num(row.id)) ??
+          (row.collection_name ? [String(row.collection_name)] : []),
         variantCount: num(row.variant_count),
         minPrice: num(row.min_price),
         maxPrice: num(row.max_price),
@@ -146,6 +197,17 @@ export class CatalogService {
        ORDER BY f.name ASC, fv.name ASC`,
       [id],
     );
+    const collections = await this.db.query<Record<string, unknown>>(
+      `SELECT c.id, c.name, c.slug
+       FROM product_collection pc JOIN collection c ON c.id = pc.collection_id
+       WHERE pc.product_id = $1
+       ORDER BY c.name ASC`,
+      [id],
+    );
+    const legacyCollection =
+      collections.length === 0 && row.collection_id
+        ? [{ id: num(row.collection_id), name: row.collection_name, slug: null }]
+        : collections;
     return {
       id: num(row.id),
       name: row.name,
@@ -155,6 +217,12 @@ export class CatalogService {
       featuredAsset: row.featured_asset,
       collectionId: row.collection_id ? num(row.collection_id) : null,
       collectionName: row.collection_name ?? null,
+      collectionIds: legacyCollection.map((item) => num(item.id)),
+      collections: legacyCollection.map((item) => ({
+        id: num(item.id),
+        name: item.name,
+        slug: item.slug,
+      })),
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
       variants: variants.map((variant) => ({
@@ -184,6 +252,7 @@ export class CatalogService {
     if (existing) throw new ConflictException(`The slug "${slug}" is already in use`);
 
     let productId: number;
+    const collectionIds = this.collectionIdsFrom(dto);
     try {
       productId = await this.db.transaction(async (query) => {
         const row = await query(
@@ -195,10 +264,17 @@ export class CatalogService {
             dto.description ?? '',
             dto.enabled ?? true,
             dto.featuredAsset ?? null,
-            dto.collectionId ?? null,
+            collectionIds[0] ?? null,
           ],
         );
         const id = num(row[0]?.id);
+        for (const collectionId of collectionIds) {
+          await query(
+            `INSERT INTO product_collection (product_id, collection_id) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING`,
+            [id, collectionId],
+          );
+        }
         for (const variant of dto.variants) {
           await query(
             `INSERT INTO product_variant (product_id, sku, name, price_cents, stock_on_hand, enabled)
@@ -260,7 +336,6 @@ export class CatalogService {
     if (dto.description !== undefined) assign('description', dto.description);
     if (dto.enabled !== undefined) assign('enabled', dto.enabled);
     if (dto.featuredAsset !== undefined) assign('featured_asset', dto.featuredAsset);
-    if (dto.collectionId !== undefined) assign('collection_id', dto.collectionId);
 
     if (sets.length > 0) {
       args.push(id);
@@ -268,6 +343,18 @@ export class CatalogService {
         `UPDATE product SET ${sets.join(', ')}, updated_at = now() WHERE id = $${args.length}`,
         args,
       );
+    }
+
+    if (dto.collectionIds !== undefined || dto.collectionId !== undefined) {
+      const collectionIds = this.collectionIdsFrom(dto);
+      try {
+        await this.db.transaction((query) => this.syncCollections(query, id, collectionIds));
+      } catch (error) {
+        if ((error as { code?: string }).code === '23503') {
+          throw new BadRequestException('One of the selected collections no longer exists');
+        }
+        throw error;
+      }
     }
 
     if (dto.variants) {
@@ -369,10 +456,25 @@ export class CatalogService {
   }
 
   async listCollections() {
+    // Walk the tree so parents always precede their children in the flat list.
     const rows = await this.db.query<Record<string, unknown>>(
-      `SELECT c.*, COUNT(p.id)::int AS product_count
-       FROM collection c LEFT JOIN product p ON p.collection_id = c.id
-       GROUP BY c.id ORDER BY c.name ASC`,
+      `WITH RECURSIVE tree AS (
+         SELECT c.id, c.name, c.slug, c.description, c.parent_id, 0 AS depth,
+                c.name::text AS path
+         FROM collection c WHERE c.parent_id IS NULL
+         UNION ALL
+         SELECT c.id, c.name, c.slug, c.description, c.parent_id, t.depth + 1,
+                t.path || ' / ' || c.name
+         FROM collection c JOIN tree t ON c.parent_id = t.id
+       )
+       SELECT t.*, (
+         SELECT COUNT(DISTINCT p.id)::int FROM product p
+         WHERE p.collection_id = t.id OR EXISTS (
+           SELECT 1 FROM product_collection pc
+           WHERE pc.product_id = p.id AND pc.collection_id = t.id
+         )
+       ) AS product_count
+       FROM tree t ORDER BY t.path ASC`,
     );
     return {
       items: rows.map((row) => ({
@@ -380,21 +482,53 @@ export class CatalogService {
         name: row.name,
         slug: row.slug,
         description: row.description ?? '',
+        parentId: row.parent_id === null ? null : num(row.parent_id),
+        depth: num(row.depth),
+        path: String(row.path),
         productCount: num(row.product_count),
       })),
     };
+  }
+
+  private async assertValidParent(id: number | null, parentId: number | null): Promise<void> {
+    if (parentId === null) return;
+    if (id !== null && parentId === id) {
+      throw new BadRequestException('A collection cannot be its own parent');
+    }
+    const parent = await this.db.queryOne('SELECT id FROM collection WHERE id = $1', [parentId]);
+    if (!parent) {
+      throw new BadRequestException('The selected parent collection no longer exists');
+    }
+    if (id === null) return;
+    const cycle = await this.db.queryOne(
+      `WITH RECURSIVE ancestors AS (
+         SELECT id, parent_id FROM collection WHERE id = $1
+         UNION ALL
+         SELECT c.id, c.parent_id FROM collection c JOIN ancestors a ON c.id = a.parent_id
+       )
+       SELECT 1 AS hit FROM ancestors WHERE id = $2 LIMIT 1`,
+      [parentId, id],
+    );
+    if (cycle) {
+      throw new BadRequestException(
+        'A collection cannot be moved under one of its own descendants',
+      );
+    }
   }
 
   async createCollection(dto: CreateCollectionDto) {
     const slug = slugify(dto.slug || dto.name);
     const existing = await this.db.queryOne('SELECT id FROM collection WHERE slug = $1', [slug]);
     if (existing) throw new ConflictException(`The slug "${slug}" is already in use`);
+    const parentId = dto.parentId ?? null;
+    await this.assertValidParent(null, parentId);
     const row = await this.db.queryOne<{ id: number }>(
-      'INSERT INTO collection (name, slug, description) VALUES ($1, $2, $3) RETURNING id',
-      [dto.name, slug, dto.description ?? ''],
+      'INSERT INTO collection (name, slug, description, parent_id) VALUES ($1, $2, $3, $4) RETURNING id',
+      [dto.name, slug, dto.description ?? '', parentId],
     );
     await this.invalidate();
-    return { id: num(row?.id), name: dto.name, slug, description: dto.description ?? '', productCount: 0 };
+    const collections = await this.listCollections();
+    return collections.items.find((item) => item.id === num(row?.id));
   }
 
   async updateCollection(id: number, dto: UpdateCollectionDto) {
@@ -407,8 +541,20 @@ export class CatalogService {
       sets.push(`${column} = $${args.length}`);
     };
     if (dto.name !== undefined) assign('name', dto.name);
-    if (dto.slug !== undefined) assign('slug', slugify(dto.slug));
+    if (dto.slug !== undefined) {
+      const slug = slugify(dto.slug);
+      const duplicate = await this.db.queryOne(
+        'SELECT id FROM collection WHERE slug = $1 AND id <> $2',
+        [slug, id],
+      );
+      if (duplicate) throw new ConflictException(`The slug "${slug}" is already in use`);
+      assign('slug', slug);
+    }
     if (dto.description !== undefined) assign('description', dto.description);
+    if (dto.parentId !== undefined) {
+      await this.assertValidParent(id, dto.parentId);
+      assign('parent_id', dto.parentId);
+    }
     if (sets.length > 0) {
       args.push(id);
       await this.db.query(`UPDATE collection SET ${sets.join(', ')} WHERE id = $${args.length}`, args);

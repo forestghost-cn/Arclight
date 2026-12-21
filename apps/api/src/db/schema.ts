@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS collection (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE collection ADD COLUMN IF NOT EXISTS parent_id integer REFERENCES collection(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS product (
   id serial PRIMARY KEY,
   name text NOT NULL,
@@ -51,6 +53,13 @@ CREATE TABLE IF NOT EXISTS product_variant (
   price_cents integer NOT NULL DEFAULT 0,
   stock_on_hand integer NOT NULL DEFAULT 0,
   enabled boolean NOT NULL DEFAULT true
+);
+
+CREATE TABLE IF NOT EXISTS product_collection (
+  product_id integer NOT NULL REFERENCES product(id) ON DELETE CASCADE,
+  collection_id integer NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (product_id, collection_id)
 );
 
 CREATE TABLE IF NOT EXISTS customer (
@@ -230,6 +239,8 @@ CREATE INDEX IF NOT EXISTS idx_promotion_enabled ON promotion(enabled);
 
 CREATE INDEX IF NOT EXISTS idx_product_enabled ON product(enabled);
 CREATE INDEX IF NOT EXISTS idx_product_collection ON product(collection_id);
+CREATE INDEX IF NOT EXISTS idx_collection_parent ON collection(parent_id);
+CREATE INDEX IF NOT EXISTS idx_product_collection_collection ON product_collection(collection_id);
 CREATE INDEX IF NOT EXISTS idx_variant_product ON product_variant(product_id);
 CREATE INDEX IF NOT EXISTS idx_order_state ON shop_order(state);
 CREATE INDEX IF NOT EXISTS idx_order_placed_at ON shop_order(placed_at);

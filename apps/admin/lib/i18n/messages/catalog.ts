@@ -42,6 +42,7 @@ const messages: Record<string, string> = {
   // Collections
   'Collections': '集合',
   'Group products into merchandising collections.': '把商品归入用于陈列的集合。',
+  'Collections can be nested to build a multi-level catalog.': '集合可以嵌套，从而构建多级商品目录。',
   '{count} collections': '{count} 个集合',
   'New collection': '新建集合',
   'Edit collection': '编辑集合',
@@ -53,9 +54,17 @@ const messages: Record<string, string> = {
   'Collections are a lightweight way to organise the catalog.': '集合是一种轻量的商品目录组织方式。',
   'Products in this collection will remain, but lose their collection assignment.':
     '该集合中的商品会保留，但会失去集合归属。',
+  'Products stay in the catalog, and sub-collections move up one level.':
+    '商品仍保留在目录中，子集合会上移一级。',
   'No description': '暂无描述',
   '{count} products': '{count} 个商品',
   'View products': '查看商品',
+  'Sub-collections': '子集合',
+  'Nested': '子级',
+  'Add sub-collection': '新建子集合',
+  'Parent collection': '上级集合',
+  'Top level': '顶级集合',
+  'Leave empty to keep this collection at the top level.': '留空则保持为顶级集合。',
   'Collection created': '集合已创建',
   'Collection updated': '集合已更新',
   'Collection deleted': '集合已删除',

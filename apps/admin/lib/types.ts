@@ -26,6 +26,7 @@ export interface ProductListItem {
   featuredAsset: string | null;
   collectionId: number | null;
   collectionName: string | null;
+  collectionNames: string[];
   variantCount: number;
   minPrice: number;
   maxPrice: number;
@@ -52,6 +53,8 @@ export interface ProductDetail {
   featuredAsset: string | null;
   collectionId: number | null;
   collectionName: string | null;
+  collectionIds: number[];
+  collections: Array<{ id: number; name: string; slug: string | null }>;
   createdAt: string;
   updatedAt: string;
   variants: Variant[];
@@ -119,6 +122,9 @@ export interface Collection {
   name: string;
   slug: string;
   description: string;
+  parentId: number | null;
+  depth: number;
+  path: string;
   productCount: number;
 }
 

@@ -51,6 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_supplier_enabled ON supplier(enabled);
 
 - 只能使用幂等语句（`IF NOT EXISTS`、`ON CONFLICT`），因为每次启动都会执行。
 - `DbService.applySchema()` 以 `;` 切分语句，不要在同一个字符串里写 `$$ ... $$` 函数体或含 `;` 的字符串字面量。
+- 给已有表加字段用可重复执行的 `ALTER TABLE x ADD COLUMN IF NOT EXISTS ...`（参考 `collection.parent_id`），新建关联表参考 `product_collection`。
 - 主键统一 `serial`，时间统一 `timestamptz`，金额统一以「分」存储的 `integer`，命名为 `*_cents`。
 - 嵌入的 PGlite 与外部 PostgreSQL 共用同一份 SQL，避免使用 PGlite 不支持的扩展。
 

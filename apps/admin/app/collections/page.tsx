@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AppShell } from '@/components/shell';
 import { Icon } from '@/components/icons';
 import {
@@ -13,8 +13,12 @@ import {
   Input,
   Modal,
   PageHeader,
-  Skeleton,
+  Select,
+  Table,
+  TableSkeleton,
+  Td,
   Textarea,
+  Th,
 } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
@@ -30,12 +34,56 @@ export default function CollectionsPage() {
   const [deleting, setDeleting] = useState<Collection | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [parentId, setParentId] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  function openCreate() {
+  const items = useMemo(() => data?.items ?? [], [data]);
+
+  /** Ids that cannot be picked as the parent of `id` (itself and everything below it). */
+  const blockedParents = useMemo(() => {
+    const blocked = new Set<number>();
+    if (!editing) return blocked;
+    blocked.add(editing.id);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of items) {
+        if (item.parentId !== null && blocked.has(item.parentId) && !blocked.has(item.id)) {
+          blocked.add(item.id);
+          changed = true;
+        }
+      }
+    }
+    return blocked;
+  }, [editing, items]);
+
+  const descendantCount = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const item of items) {
+      if (item.parentId !== null) {
+        counts.set(item.parentId, (counts.get(item.parentId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [items]);
+
+  function parentNames(collection: Collection): string[] {
+    const names: string[] = [];
+    const seen = new Set<number>();
+    let current = items.find((item) => item.id === collection.parentId);
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      names.unshift(current.name);
+      current = items.find((item) => item.id === current!.parentId);
+    }
+    return names;
+  }
+
+  function openCreate(parent?: Collection) {
     setName('');
     setDescription('');
+    setParentId(parent ? String(parent.id) : '');
     setFormError(null);
     setCreateOpen(true);
   }
@@ -43,29 +91,39 @@ export default function CollectionsPage() {
   function openEdit(collection: Collection) {
     setName(collection.name);
     setDescription(collection.description);
+    setParentId(collection.parentId === null ? '' : String(collection.parentId));
     setFormError(null);
     setEditing(collection);
+  }
+
+  function closeForm() {
+    setCreateOpen(false);
+    setEditing(null);
   }
 
   async function submit() {
     setBusy(true);
     setFormError(null);
+    const payload = {
+      name,
+      description,
+      parentId: parentId ? Number(parentId) : null,
+    };
     try {
       if (editing) {
         await api(`/collections/${editing.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ name, description }),
+          body: JSON.stringify(payload),
         });
         toast(t('Collection updated'), 'success', name);
-        setEditing(null);
       } else {
         await api('/collections', {
           method: 'POST',
-          body: JSON.stringify({ name, description }),
+          body: JSON.stringify(payload),
         });
         toast(t('Collection created'), 'success', name);
-        setCreateOpen(false);
       }
+      closeForm();
       refetch();
     } catch (cause) {
       setFormError((cause as Error).message);
@@ -89,17 +147,15 @@ export default function CollectionsPage() {
     }
   }
 
-  const items = data?.items ?? [];
-
   return (
     <AppShell>
       <div className="space-y-4">
         <PageHeader
           title={t('Collections')}
-          description={t('Group products into merchandising collections.')}
+          description={t('Collections can be nested to build a multi-level catalog.')}
           meta={<Badge tone="gray">{t('{count} collections', { count: items.length })}</Badge>}
           actions={
-            <Button variant="primary" icon="plus" onClick={openCreate}>
+            <Button variant="primary" icon="plus" onClick={() => openCreate()}>
               {t('New collection')}
             </Button>
           }
@@ -112,15 +168,9 @@ export default function CollectionsPage() {
         ) : null}
 
         {loading && !data ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {[0, 1, 2, 3, 4, 5].map((item) => (
-              <Card key={item} className="space-y-3 p-5">
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-3 w-full" />
-                <Skeleton className="h-3 w-2/3" />
-              </Card>
-            ))}
-          </div>
+          <Card className="overflow-hidden">
+            <TableSkeleton rows={5} columns={4} />
+          </Card>
         ) : items.length === 0 ? (
           <Card>
             <EmptyState
@@ -130,75 +180,126 @@ export default function CollectionsPage() {
                 'Collections let you group products for the storefront and for internal reporting.',
               )}
               action={
-                <Button variant="primary" icon="plus" onClick={openCreate}>
+                <Button variant="primary" icon="plus" onClick={() => openCreate()}>
                   {t('New collection')}
                 </Button>
               }
             />
           </Card>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {items.map((collection) => (
-              <Card key={collection.id} className="group flex flex-col p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="flex size-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                    <Icon name="folder" size={16} />
-                  </span>
-                  <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-                    <Button size="sm" variant="ghost" icon="edit" onClick={() => openEdit(collection)}>
-                      <span className="sr-only">{t('Edit')}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon="trash"
-                      className="text-rose-600 hover:bg-rose-50"
-                      onClick={() => setDeleting(collection)}
+          <Card className="overflow-hidden">
+            <Table>
+              <thead>
+                <tr>
+                  <Th>{t('Collection')}</Th>
+                  <Th>{t('Slug')}</Th>
+                  <Th align="right">{t('Products')}</Th>
+                  <Th align="right">{t('Sub-collections')}</Th>
+                  <Th align="right">{t('Actions')}</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((collection) => {
+                  const children = descendantCount.get(collection.id) ?? 0;
+                  const parents = parentNames(collection);
+                  return (
+                    <tr
+                      key={collection.id}
+                      className="group border-b border-line last:border-0 hover:bg-elevated/60"
                     >
-                      <span className="sr-only">{t('Delete')}</span>
-                    </Button>
-                  </div>
-                </div>
-                <h2 className="mt-3 text-[14px] font-semibold text-ink">{collection.name}</h2>
-                <p className="mt-0.5 font-mono text-[11px] text-faint">/{collection.slug}</p>
-                <p className="mt-2 line-clamp-2 flex-1 text-[12px] leading-5 text-muted">
-                  {collection.description || t('No description')}
-                </p>
-                <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
-                  <Badge tone="gray">
-                    {t('{count} products', { count: collection.productCount })}
-                  </Badge>
-                  <a
-                    href={`/products/?collection=${collection.id}`}
-                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-brand-700 hover:underline"
-                  >
-                    {t('View products')}
-                    <Icon name="arrowRight" size={12} />
-                  </a>
-                </div>
-              </Card>
-            ))}
-          </div>
+                      <Td>
+                        <div
+                          className="flex items-start gap-2"
+                          style={{ paddingLeft: collection.depth * 20 }}
+                        >
+                          {collection.depth > 0 ? (
+                            <span aria-hidden className="mt-0.5 text-[12px] text-faint">
+                              ↳
+                            </span>
+                          ) : null}
+                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700">
+                            <Icon name="folder" size={14} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-[13px] font-medium text-ink">
+                                {collection.name}
+                              </span>
+                              {collection.depth > 0 ? (
+                                <Badge tone="gray">{t('Nested')}</Badge>
+                              ) : null}
+                            </div>
+                            {parents.length > 0 ? (
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-faint">
+                                {parents.join(' / ')}
+                              </p>
+                            ) : null}
+                            <p className="mt-0.5 line-clamp-1 text-[11.5px] text-muted">
+                              {collection.description || t('No description')}
+                            </p>
+                          </div>
+                        </div>
+                      </Td>
+                      <Td>
+                        <span className="font-mono text-[11.5px] text-faint">/{collection.slug}</span>
+                      </Td>
+                      <Td align="right">
+                        <a
+                          href={`/products/?collection=${collection.id}`}
+                          className="text-[12px] font-medium text-brand-700 hover:underline"
+                        >
+                          {collection.productCount}
+                        </a>
+                      </Td>
+                      <Td align="right">
+                        <span className="text-[12px] text-ink-soft">{children}</span>
+                      </Td>
+                      <Td align="right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="plus"
+                            onClick={() => openCreate(collection)}
+                          >
+                            <span className="sr-only">{t('Add sub-collection')}</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="edit"
+                            onClick={() => openEdit(collection)}
+                          >
+                            <span className="sr-only">{t('Edit')}</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="trash"
+                            className="text-rose-600 hover:bg-rose-50"
+                            onClick={() => setDeleting(collection)}
+                          >
+                            <span className="sr-only">{t('Delete')}</span>
+                          </Button>
+                        </div>
+                      </Td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </Card>
         )}
       </div>
 
       <Modal
         open={createOpen || Boolean(editing)}
-        onClose={() => {
-          setCreateOpen(false);
-          setEditing(null);
-        }}
+        onClose={closeForm}
         title={editing ? t('Edit collection') : t('New collection')}
         description={t('Collections are a lightweight way to organise the catalog.')}
         footer={
           <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setCreateOpen(false);
-                setEditing(null);
-              }}
-            >
+            <Button variant="ghost" onClick={closeForm}>
               {t('Cancel')}
             </Button>
             <Button variant="primary" loading={busy} onClick={submit}>
@@ -209,7 +310,9 @@ export default function CollectionsPage() {
       >
         <div className="space-y-3">
           {formError ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">{formError}</div>
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+              {formError}
+            </div>
           ) : null}
           <Field label={t('Name')}>
             <Input
@@ -217,6 +320,21 @@ export default function CollectionsPage() {
               onChange={(event) => setName(event.target.value)}
               placeholder={t('e.g. Travel Gear')}
             />
+          </Field>
+          <Field
+            label={t('Parent collection')}
+            hint={t('Leave empty to keep this collection at the top level.')}
+          >
+            <Select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+              <option value="">{t('Top level')}</option>
+              {items
+                .filter((item) => !blockedParents.has(item.id))
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {`${'— '.repeat(item.depth)}${item.path}`}
+                  </option>
+                ))}
+            </Select>
           </Field>
           <Field label={t('Description')}>
             <Textarea value={description} onChange={(event) => setDescription(event.target.value)} />
@@ -228,7 +346,9 @@ export default function CollectionsPage() {
         open={Boolean(deleting)}
         onClose={() => setDeleting(null)}
         title={t('Delete collection')}
-        description={t('Products in this collection will remain, but lose their collection assignment.')}
+        description={t(
+          'Products stay in the catalog, and sub-collections move up one level.',
+        )}
         size="sm"
         footer={
           <>

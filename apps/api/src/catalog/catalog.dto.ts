@@ -62,6 +62,11 @@ export class CreateProductDto {
   @IsInt()
   collectionId?: number | null;
 
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  collectionIds?: number[];
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
@@ -97,6 +102,11 @@ export class UpdateProductDto {
 
   @IsOptional()
   @IsArray()
+  @IsInt({ each: true })
+  collectionIds?: number[];
+
+  @IsOptional()
+  @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => VariantDto)
@@ -120,6 +130,10 @@ export class CreateCollectionDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsInt()
+  parentId?: number | null;
 }
 
 export class UpdateCollectionDto {
@@ -135,4 +149,8 @@ export class UpdateCollectionDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsInt()
+  parentId?: number | null;
 }
