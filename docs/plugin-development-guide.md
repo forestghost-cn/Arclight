@@ -396,3 +396,29 @@ curl -s -b /tmp/cj.txt http://localhost:3111/api/suppliers
 | PGlite 启动报语法错误 | 建表语句中含 `;` 或 `$$` 函数体，`applySchema` 按 `;` 切分导致的截断 |
 | 中文界面出现英文 | 词条缺失（回退英文）或该文本来自接口数据 |
 | 页面首次加载短暂显示英文 | 语言在 hydration 后从 `localStorage` 恢复，属已知限制 |
+
+---
+
+## 7. 参考实现：支付宝 / 微信支付插件
+
+`apps/api/src/cn-payments/` 是按本文流程落地的完整示例，可作为新增插件时的对照：
+
+| 环节 | 文件 | 要点 |
+| --- | --- | --- |
+| 数据层 | `db/schema.ts` | `payment_provider_config`（渠道凭证）、`cn_payment_intent`（沙箱支付意图）两张表，随启动自动创建 |
+| 种子 | `db/seed.ts` | 渠道配置与两个支付方式（`alipay-qr` / `wechat-pay-qr`）用 `ON CONFLICT DO NOTHING` 无条件插入，保证升级后自动补齐 |
+| 服务 | `cn-payments/cn-payments.service.ts` | DTO 校验（金额区间、渠道枚举）、凭证脱敏、状态机（pending → paid）、重复结算拒绝 |
+| 路由 | `cn-payments/cn-payments.controller.ts` | 读接口登录可用，写接口 `@Roles('admin')`；`:provider` 走白名单校验 |
+| 注册 | `app.module.ts` | `CnPaymentsModule` 与其他业务模块并列 |
+| 类型 | `apps/admin/lib/types.ts` | `CnPaymentProvider` / `CnPaymentIntent`，并扩展 `PaymentHandler` 联合类型 |
+| 界面 | `apps/admin/app/payments/page.tsx` | 统计卡、渠道卡、配置抽屉、测试支付弹窗、最近记录列表 |
+| 多语言 | `lib/i18n/messages/cnPayments.ts` | 独立词条文件，在 `messages/index.ts` 合并 |
+| 图标 | `components/icons.tsx` | 新增 `qr` / `copy` / `wallet`，品牌色块用文字「支 / 微」避免使用第三方商标图形 |
+
+验收清单：
+
+1. `npx tsc -p apps/api/tsconfig.json --noEmit` 与 `npx tsc -p apps/admin/tsconfig.json --noEmit` 均无错误；
+2. 空库启动后 `GET /api/payment-methods` 含两种新方式，`GET /api/cn-payments/providers` 返回两条已配置渠道；
+3. `viewer` 账号调用写接口返回 403；
+4. 关闭沙箱后创建支付返回 400，提示需要渠道 SDK；
+5. 中文界面下新区块无英文残留（数据内容除外）。

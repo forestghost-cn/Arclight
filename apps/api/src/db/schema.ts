@@ -241,4 +241,34 @@ CREATE INDEX IF NOT EXISTS idx_customer_created ON customer(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cgm_group ON customer_group_member(group_id);
 CREATE INDEX IF NOT EXISTS idx_product_featured_asset ON product(featured_asset);
 CREATE INDEX IF NOT EXISTS idx_asset_source ON asset(source_url);
+
+CREATE TABLE IF NOT EXISTS payment_provider_config (
+  id serial PRIMARY KEY,
+  provider text NOT NULL UNIQUE,
+  display_name text NOT NULL,
+  app_id text,
+  merchant_id text,
+  notify_url text,
+  sandbox boolean NOT NULL DEFAULT true,
+  enabled boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cn_payment_intent (
+  id serial PRIMARY KEY,
+  provider text NOT NULL,
+  order_code text,
+  amount_cents integer NOT NULL,
+  currency text NOT NULL DEFAULT 'CNY',
+  status text NOT NULL DEFAULT 'pending',
+  qr_payload text NOT NULL,
+  signature text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  paid_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cn_intent_created ON cn_payment_intent(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cn_intent_provider ON cn_payment_intent(provider);
 `;

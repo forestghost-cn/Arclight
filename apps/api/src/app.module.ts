@@ -14,6 +14,7 @@ import { PromotionsModule } from './promotions/promotions.module';
 import { ShippingModule } from './shipping/shipping.module';
 import { PaymentsModule } from './payments/payments.module';
 import { TaxesModule } from './taxes/taxes.module';
+import { CnPaymentsModule } from './cn-payments/cn-payments.module';
 import { JwtAuthGuard, RolesGuard } from './auth/auth.guard';
 import { AppController } from './app.controller';
 
@@ -33,6 +34,7 @@ import { AppController } from './app.controller';
     ShippingModule,
     PaymentsModule,
     TaxesModule,
+    CnPaymentsModule,
   ],
   controllers: [AppController],
   providers: [

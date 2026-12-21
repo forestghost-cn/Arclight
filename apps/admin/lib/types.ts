@@ -254,9 +254,45 @@ export interface PaymentMethod {
   code: string;
   name: string;
   description: string;
-  handler: 'stripe' | 'cod' | 'bank-transfer' | 'paypal';
+  handler: PaymentHandler;
   testMode: boolean;
   enabled: boolean;
+  createdAt: string;
+}
+
+export type PaymentHandler =
+  | 'stripe'
+  | 'cod'
+  | 'bank-transfer'
+  | 'paypal'
+  | 'alipay'
+  | 'wechat-pay';
+
+export interface CnPaymentProvider {
+  provider: 'alipay' | 'wechat-pay';
+  displayName: string;
+  appId: string;
+  merchantId: string;
+  notifyUrl: string;
+  sandbox: boolean;
+  enabled: boolean;
+  configured: boolean;
+  methodCount: number;
+  enabledMethodCount: number;
+  updatedAt: string | null;
+}
+
+export interface CnPaymentIntent {
+  id: number;
+  provider: 'alipay' | 'wechat-pay';
+  orderCode: string | null;
+  amountCents: number;
+  currency: string;
+  status: 'pending' | 'paid';
+  qrPayload: string;
+  signature: string;
+  expiresAt: string;
+  paidAt: string | null;
   createdAt: string;
 }
 

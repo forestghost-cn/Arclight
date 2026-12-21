@@ -52,7 +52,10 @@ export type IconName =
   | 'help'
   | 'arrowLeft'
   | 'arrowRight'
-  | 'download';
+  | 'download'
+  | 'qr'
+  | 'copy'
+  | 'wallet';
 
 const paths: Record<IconName, ReactNode> = {
   dashboard: (
@@ -363,6 +366,28 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M12 3v12" />
       <path d="m7 10 5 5 5-5" />
       <path d="M4 20h16" />
+    </>
+  ),
+  qr: (
+    <>
+      <rect x="3.5" y="3.5" width="6" height="6" rx="1.2" />
+      <rect x="14.5" y="3.5" width="6" height="6" rx="1.2" />
+      <rect x="3.5" y="14.5" width="6" height="6" rx="1.2" />
+      <path d="M14.5 14.5h2.5v2.5h2.5v2.5h-2.5v-2.5" />
+      <path d="M14.5 20.5v-1" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5" />
+    </>
+  ),
+  wallet: (
+    <>
+      <path d="M3.5 8.5A2.5 2.5 0 0 1 6 6h11.5A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19H6a2.5 2.5 0 0 1-2.5-2.5v-8Z" />
+      <path d="M3.5 10.5h13" />
+      <circle cx="16.8" cy="14.6" r="1.2" />
     </>
   ),
 };

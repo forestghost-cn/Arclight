@@ -140,6 +140,40 @@ openssl rand -hex 32
 ### 3.10 支付方式（Payment methods）
 
 - 维护名称、code、处理器（如 `stripe-checkout`）、模式（测试/正式）、启用状态。
+- 处理器支持 `stripe`、`paypal`、`cod`、`bank-transfer`、`alipay`、`wechat-pay`。
+
+#### 支付宝 / 微信支付插件
+
+插件由一个独立模块提供，不修改核心支付逻辑，入口在「支付方式」页面下方的「支付宝 / 微信支付」区块：
+
+| 能力 | 说明 |
+| --- | --- |
+| 渠道配置 | 每种渠道可维护 App ID、商户号（mchid/PID）、回调地址、沙箱与启用开关 |
+| 脱敏展示 | 列表仅显示 `前 4 位••••后 4 位`，接口不回传完整凭证 |
+| 测试支付 | 生成 15 分钟有效的沙箱支付意图，返回二维码内容与签名片段（`HMAC-SHA256`） |
+| 模拟结算 | 点击「模拟支付成功」把待支付意图置为已支付；重复结算会被拒绝 |
+| 最近记录 | 展示最近 6 笔沙箱支付，可按状态区分待支付/已支付 |
+
+操作流程：
+
+1. 在渠道卡片点击「配置」，填写 App ID、商户号与回调地址，确认沙箱开关为开启，保存。
+2. 点击「测试支付」，输入金额（元）与可选订单号，点击「生成二维码」。
+3. 复制二维码内容或点击「模拟支付成功」完成闭环，列表会同步刷新。
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/cn-payments/providers` | 登录用户 | 渠道配置（凭证脱敏）与可用方式数量 |
+| `PATCH /api/cn-payments/providers/:provider` | admin | 更新 `appId` / `merchantId` / `notifyUrl` / `sandbox` / `enabled` |
+| `GET /api/cn-payments/intents?limit=6` | 登录用户 | 最近的支付意图 |
+| `POST /api/cn-payments/intents` | admin | 创建沙箱意图（金额 1 分 ~ 100 万元，15 分钟过期） |
+| `POST /api/cn-payments/intents/:id/simulate` | admin | 模拟支付成功 |
+
+限制说明：
+
+- 当前版本只签发沙箱意图，不会访问支付宝/微信的真实网关；`sandbox` 关闭后创建支付会返回 400，提示需要渠道 SDK 与签名证书。
+- 凭证保存在 `payment_provider_config` 表，不写入日志；生产环境请通过数据库权限与备份策略保护该表。
 
 ### 3.11 税费（Taxes）
 

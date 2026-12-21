@@ -3,7 +3,14 @@ import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validat
 import { DbService } from '../db/db.service';
 import { iso, num } from '../common/http';
 
-export const PAYMENT_HANDLERS = ['stripe', 'cod', 'bank-transfer', 'paypal'] as const;
+export const PAYMENT_HANDLERS = [
+  'stripe',
+  'cod',
+  'bank-transfer',
+  'paypal',
+  'alipay',
+  'wechat-pay',
+] as const;
 
 export class CreatePaymentMethodDto {
   @IsString()

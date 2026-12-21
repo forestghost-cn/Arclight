@@ -11,6 +11,7 @@ import catalog from './catalog';
 import configuration from './configuration';
 import groups from './groups';
 import settings from './settings';
+import cnPayments from './cnPayments';
 
 const zhMessages: Record<string, string> = {
   ...common,
@@ -26,6 +27,7 @@ const zhMessages: Record<string, string> = {
   ...configuration,
   ...groups,
   ...settings,
+  ...cnPayments,
 };
 
 export { zhMessages };

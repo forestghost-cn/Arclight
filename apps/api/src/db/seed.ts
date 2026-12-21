@@ -765,43 +765,85 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     }
   }
 
-  const payment = await db.queryOne<{ count: number }>(
-    'SELECT COUNT(*)::int AS count FROM payment_method',
-  );
-  if (Number(payment?.count ?? 0) === 0) {
-    const rows: Array<[string, string, string, string, boolean, boolean]> = [
-      [
-        'stripe-checkout',
-        'Card payment (Stripe)',
-        'Hosted checkout with cards, Apple Pay and Google Pay.',
-        'stripe',
-        true,
-        true,
-      ],
-      [
-        'cash-on-delivery',
-        'Cash on delivery',
-        'Collect payment when the parcel is handed over.',
-        'cod',
-        true,
-        true,
-      ],
-      [
-        'bank-transfer',
-        'Bank transfer',
-        'Manual settlement against the proforma invoice.',
-        'bank-transfer',
-        false,
-        false,
-      ],
-    ];
-    for (const row of rows) {
-      await db.query(
-        `INSERT INTO payment_method (code, name, description, handler, test_mode, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (code) DO NOTHING`,
-        row,
-      );
-    }
+  // Seeded unconditionally with ON CONFLICT so new built-in methods (for example
+  // the Alipay / WeChat Pay plugin) appear after an upgrade without touching rows
+  // an operator may have edited.
+  const paymentRows: Array<[string, string, string, string, boolean, boolean]> = [
+    [
+      'stripe-checkout',
+      'Card payment (Stripe)',
+      'Hosted checkout with cards, Apple Pay and Google Pay.',
+      'stripe',
+      true,
+      true,
+    ],
+    [
+      'cash-on-delivery',
+      'Cash on delivery',
+      'Collect payment when the parcel is handed over.',
+      'cod',
+      true,
+      true,
+    ],
+    [
+      'bank-transfer',
+      'Bank transfer',
+      'Manual settlement against the proforma invoice.',
+      'bank-transfer',
+      false,
+      false,
+    ],
+    [
+      'alipay-qr',
+      'Alipay',
+      'Scan the QR code with the Alipay app.',
+      'alipay',
+      true,
+      true,
+    ],
+    [
+      'wechat-pay-qr',
+      'WeChat Pay',
+      'Scan the QR code inside WeChat.',
+      'wechat-pay',
+      true,
+      true,
+    ],
+  ];
+  for (const row of paymentRows) {
+    await db.query(
+      `INSERT INTO payment_method (code, name, description, handler, test_mode, enabled)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (code) DO NOTHING`,
+      row,
+    );
+  }
+
+  const providerRows: Array<[string, string, string, string, string, boolean, boolean]> = [
+    [
+      'alipay',
+      'Alipay',
+      '2021000000000000',
+      '2088000000000000',
+      'https://merchant.example.com/api/cn-payments/alipay/notify',
+      true,
+      true,
+    ],
+    [
+      'wechat-pay',
+      'WeChat Pay',
+      'wx0000000000000000',
+      '1900000000',
+      'https://merchant.example.com/api/cn-payments/wechat-pay/notify',
+      true,
+      true,
+    ],
+  ];
+  for (const row of providerRows) {
+    await db.query(
+      `INSERT INTO payment_provider_config (provider, display_name, app_id, merchant_id, notify_url, sandbox, enabled)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (provider) DO NOTHING`,
+      row,
+    );
   }
 
   const categories = await db.queryOne<{ count: number }>(
