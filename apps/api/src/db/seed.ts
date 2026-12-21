@@ -846,6 +846,43 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     );
   }
 
+  // Plugin catalogue. Installed/enabled flags are operator state, so new rows are
+  // only inserted when missing and existing rows are never overwritten.
+  const pluginRows: Array<
+    [string, string, string, string, string, string, boolean, boolean, boolean]
+  > = [
+    [
+      'cn-payments',
+      'Alipay / WeChat Pay',
+      'QR payments through Alipay and WeChat Pay, with sandbox intents and provider credentials.',
+      '1.2.0',
+      'Arclight',
+      'payment',
+      true,
+      true,
+      true,
+    ],
+    [
+      'csv-export',
+      'Order CSV export',
+      'Download recent orders as CSV for finance reconciliation and offline analysis.',
+      '1.0.0',
+      'Arclight',
+      'operations',
+      false,
+      false,
+      false,
+    ],
+  ];
+  for (const row of pluginRows) {
+    await db.query(
+      `INSERT INTO plugin (key, name, description, version, author, category, builtin, installed, enabled, installed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $8 THEN now() ELSE NULL END)
+       ON CONFLICT (key) DO NOTHING`,
+      row,
+    );
+  }
+
   const categories = await db.queryOne<{ count: number }>(
     'SELECT COUNT(*)::int AS count FROM tax_category',
   );

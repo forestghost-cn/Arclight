@@ -6,6 +6,7 @@ import {
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { createHmac, randomBytes } from 'node:crypto';
 import { DbService } from '../db/db.service';
+import { PluginsService } from '../plugins/plugins.service';
 import { iso, num } from '../common/http';
 import { config } from '../config';
 
@@ -56,7 +57,10 @@ export class CreateCnIntentDto {
 
 @Injectable()
 export class CnPaymentsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly plugins: PluginsService,
+  ) {}
 
   private mapProvider(row: Record<string, unknown>, usage: Map<string, { total: number; enabled: number }>) {
     const provider = String(row.provider);
@@ -166,6 +170,9 @@ export class CnPaymentsService {
   }
 
   async createIntent(dto: CreateCnIntentDto) {
+    if (!(await this.plugins.isEnabled('cn-payments'))) {
+      throw new BadRequestException('The Alipay / WeChat Pay plugin is disabled. Enable it on the Plugins page.');
+    }
     const provider = await this.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM payment_provider_config WHERE provider = $1',
       [dto.provider],

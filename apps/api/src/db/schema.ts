@@ -271,4 +271,21 @@ CREATE TABLE IF NOT EXISTS cn_payment_intent (
 
 CREATE INDEX IF NOT EXISTS idx_cn_intent_created ON cn_payment_intent(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cn_intent_provider ON cn_payment_intent(provider);
+
+CREATE TABLE IF NOT EXISTS plugin (
+  id serial PRIMARY KEY,
+  key text NOT NULL UNIQUE,
+  name text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  version text NOT NULL DEFAULT '1.0.0',
+  author text NOT NULL DEFAULT 'Arclight',
+  category text NOT NULL DEFAULT 'operations',
+  builtin boolean NOT NULL DEFAULT false,
+  installed boolean NOT NULL DEFAULT false,
+  enabled boolean NOT NULL DEFAULT false,
+  installed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_installed ON plugin(installed);
 `;

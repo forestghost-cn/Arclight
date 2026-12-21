@@ -190,6 +190,33 @@ openssl rand -hex 32
 | 角色 | superadmin / admin / viewer 的权限说明（只读） |
 | 系统 | 数据库驱动与连通性、缓存模式、队列统计、数据量、运行时版本/内存/uptime、队列最近任务 |
 
+### 3.13 插件（Plugins）
+
+位于侧边栏「配置 → 插件」，用于查看已注册插件、安装/卸载、启停以及插件自带的功能入口。
+
+顶部四张统计卡：插件总数（Catalogue）、已安装（Installed）、已启用（Enabled）、可安装（Available）。下方可按「全部 / 已安装 / 可安装」筛选并搜索名称或 key。
+
+| 操作 | 说明 |
+| --- | --- |
+| 安装（Install） | 把插件置为已安装并同时启用，记录安装时间 |
+| 启停（Switch） | 仅对已安装插件可用；停用后插件功能立即失效，不需要卸载 |
+| 卸载（Uninstall） | 二次确认后清除安装状态与启用状态；内置插件不显示卸载按钮 |
+| 插件功能 | 例如 `Order CSV export` 启用后卡片上出现「Download orders CSV」下载按钮 |
+
+内置插件 `Alipay / WeChat Pay`（`cn-payments`）不可卸载：停用后创建支付宝/微信支付意图会直接返回 400，并提示到插件页启用。
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/plugins` | 登录用户 | 插件列表与统计 |
+| `POST /api/plugins/:key/install` | admin | 安装插件（已安装返回 400） |
+| `POST /api/plugins/:key/uninstall` | admin | 卸载插件（内置或未安装返回 400） |
+| `PATCH /api/plugins/:key` | admin | `{"enabled": true/false}` 启停（未安装返回 400） |
+| `GET /api/plugins/csv-export/orders.csv` | admin | 导出最近 1000 条订单；插件未启用返回 400 |
+
+如何新增一个插件，见 [插件开发指引](./plugin-development-guide.md) 的「注册插件目录」小节。
+
 ---
 
 ## 4. 部署
@@ -272,5 +299,9 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | GET | `/api/customers` | 客户列表（`search`、`groupId`） |
 | GET | `/api/system/status` | 系统诊断（需 admin 及以上） |
 | PATCH | `/api/global-settings` | 更新全局设置 |
+| GET | `/api/plugins` | 插件列表与统计 |
+| POST | `/api/plugins/:key/install` / `uninstall` | 安装 / 卸载插件 |
+| PATCH | `/api/plugins/:key` | 启用 / 停用插件 |
+| GET | `/api/plugins/csv-export/orders.csv` | 导出订单 CSV（需该插件启用） |
 
 所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。

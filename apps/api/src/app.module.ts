@@ -15,6 +15,7 @@ import { ShippingModule } from './shipping/shipping.module';
 import { PaymentsModule } from './payments/payments.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { CnPaymentsModule } from './cn-payments/cn-payments.module';
+import { PluginsModule } from './plugins/plugins.module';
 import { JwtAuthGuard, RolesGuard } from './auth/auth.guard';
 import { AppController } from './app.controller';
 
@@ -35,6 +36,7 @@ import { AppController } from './app.controller';
     PaymentsModule,
     TaxesModule,
     CnPaymentsModule,
+    PluginsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -61,6 +61,7 @@ const NAV_SECTIONS: Array<{
       { href: '/shipping/', label: 'Shipping methods', icon: 'truck' },
       { href: '/payments/', label: 'Payment methods', icon: 'card' },
       { href: '/taxes/', label: 'Taxes', icon: 'sliders' },
+      { href: '/plugins/', label: 'Plugins', icon: 'puzzle' },
       { href: '/settings/?tab=global', label: 'Global settings', icon: 'settings', tab: 'global' },
       { href: '/settings/?tab=administrators', label: 'Administrators', icon: 'shield', tab: 'administrators' },
       { href: '/settings/?tab=channels', label: 'Channels', icon: 'layers', tab: 'channels' },
@@ -83,6 +84,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/shipping': 'Shipping methods',
   '/payments': 'Payment methods',
   '/taxes': 'Taxes',
+  '/plugins': 'Plugins',
   '/settings': 'Settings',
 };
 

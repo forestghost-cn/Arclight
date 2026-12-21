@@ -55,7 +55,8 @@ export type IconName =
   | 'download'
   | 'qr'
   | 'copy'
-  | 'wallet';
+  | 'wallet'
+  | 'puzzle';
 
 const paths: Record<IconName, ReactNode> = {
   dashboard: (
@@ -389,6 +390,9 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M3.5 10.5h13" />
       <circle cx="16.8" cy="14.6" r="1.2" />
     </>
+  ),
+  puzzle: (
+    <path d="M10 4.8a2 2 0 1 1 4 0v1.7h2.3a1.6 1.6 0 0 1 1.6 1.6v2.3h1.3a2 2 0 1 1 0 4h-1.3v2.3a1.6 1.6 0 0 1-1.6 1.6h-2.3v1.3a2 2 0 1 1-4 0v-1.3H7.7a1.6 1.6 0 0 1-1.6-1.6v-2.3H4.8a2 2 0 1 1 0-4h1.3V8.1a1.6 1.6 0 0 1 1.6-1.6H10V4.8Z" />
   ),
 };
 

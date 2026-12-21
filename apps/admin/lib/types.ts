@@ -296,6 +296,21 @@ export interface CnPaymentIntent {
   createdAt: string;
 }
 
+export interface Plugin {
+  id: number;
+  key: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  category: 'payment' | 'operations' | 'marketing' | 'analytics' | string;
+  builtin: boolean;
+  installed: boolean;
+  enabled: boolean;
+  installedAt: string | null;
+  createdAt: string;
+}
+
 export interface TaxCategory {
   id: number;
   name: string;

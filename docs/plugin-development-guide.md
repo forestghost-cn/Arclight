@@ -206,6 +206,45 @@ await this.queue.enqueue('supplier.sync', { supplierId: id });
 
 在 `apps/api/src/infra/queue.service.ts` 的 `handle()` 中新增 case。未配置 Redis 时任务在进程内消费；失败会自动重试最多 3 次。
 
+### 2.6 注册到插件目录
+
+后台的「插件」页读取 `plugin` 表，插件需要在 `apps/api/src/db/seed.ts` 的 `seedReferenceData()` 里 `pluginRows` 中登记一行，否则页面上看不到它：
+
+```ts
+const pluginRows: Array<
+  [string, string, string, string, string, string, boolean, boolean, boolean]
+> = [
+  [
+    'suppliers',
+    'Supplier sync',
+    'Sync supplier catalogues nightly.',
+    '1.0.0',
+    'Arclight',
+    'operations',
+    false,
+    false,
+    false,
+  ],
+];
+```
+
+字段顺序：`key`、名称、描述、版本、作者、分类（`payment` / `operations` / `marketing` / `analytics`）、`builtin`、`installed`、`enabled`。`installed_at` 由 `installed` 推导。写入用 `ON CONFLICT (key) DO NOTHING`，且该函数在每次启动都执行，因此重复启动不会覆盖运营人员已经改过的安装/启用状态。
+
+然后让插件自身遵循启用开关：注入 `PluginsService` 并用插件 key 校验，停用后对应功能应当直接拒绝。
+
+```ts
+constructor(private readonly plugins: PluginsService) {}
+
+async sync() {
+  if (!(await this.plugins.isEnabled('suppliers'))) {
+    throw new BadRequestException('The supplier sync plugin is disabled. Enable it on the Plugins page.');
+  }
+  // ...
+}
+```
+
+若模块需要访问 `PluginsService`，在模块的 `imports` 中加入 `PluginsModule`。参考实现见 `apps/api/src/cn-payments/cn-payments.service.ts`。
+
 ---
 
 ## 3. 管理端页面
