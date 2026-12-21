@@ -12,3 +12,4 @@ tsconfig.tsbuildinfo
 
 # Local-only research output, not published with the repository
 docs/vendure-plugin-plan.md
+docs/evolution-roadmap.md
