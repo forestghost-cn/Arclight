@@ -18,6 +18,11 @@ const messages: Record<string, string> = {
   Authorized: '已授权',
   Settled: '已结算',
   Declined: '已拒付',
+  'Order placed': '订单已下单',
+  'Order handed to the carrier': '订单已交承运商',
+  'Order delivered to the customer': '订单已送达客户',
+  'Order cancelled': '订单已取消',
+  Storefront: '商城前台',
 };
 
 export default messages;

@@ -57,6 +57,7 @@ const messages: Record<string, string> = {
   English: 'English',
   中文: '中文',
   'Change language': '切换语言',
+  'Arclight Admin': 'Arclight 管理后台',
   'No revenue yet': '暂无收入',
   orders: '订单',
 

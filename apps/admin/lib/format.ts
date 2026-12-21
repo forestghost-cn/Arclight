@@ -138,6 +138,41 @@ export function fulfillmentLabel(state: string | null | undefined): string {
   return translate(FULFILLMENT_LABELS[state] ?? state);
 }
 
+/**
+ * Order events are stored with an English message for audit purposes. The
+ * timeline localizes them by event type and keeps any free-text note appended
+ * after an em dash, so operator comments survive translation.
+ */
+const EVENT_LABELS: Record<string, string> = {
+  'order.placed': 'Order placed',
+  'order.payment-authorized': 'Payment authorized',
+  'order.authorizePayment': 'Payment authorized',
+  'order.payment-settled': 'Payment settled',
+  'order.settlePayment': 'Payment settled',
+  'order.fulfilled': 'Order handed to the carrier',
+  'order.ship': 'Order handed to the carrier',
+  'order.delivered': 'Order delivered to the customer',
+  'order.deliver': 'Order delivered to the customer',
+  'order.cancelled': 'Order cancelled',
+  'order.cancel': 'Order cancelled',
+};
+
+export function eventLabel(type: string | null | undefined, message: string): string {
+  const base = type ? EVENT_LABELS[type] : undefined;
+  if (!base) return message;
+  const separator = message.indexOf(' — ');
+  const note = separator >= 0 ? message.slice(separator + 3) : null;
+  const label = translate(base);
+  return note ? `${label} — ${note}` : label;
+}
+
+export function eventAuthor(author: string | null | undefined): string {
+  if (!author) return translate('System');
+  if (author === 'System') return translate('System');
+  if (author === 'Storefront') return translate('Storefront');
+  return author;
+}
+
 export function stateTone(state: string): Tone {
   switch (state) {
     case 'Delivered':

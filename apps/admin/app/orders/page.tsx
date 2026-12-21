@@ -38,6 +38,8 @@ import {
   stateTone,
   paymentLabel,
   fulfillmentLabel,
+  eventLabel,
+  eventAuthor,
 } from '@/lib/format';
 import type { OrderDetail, OrderListResponse, OrderTransition } from '@/lib/types';
 
@@ -60,7 +62,7 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
       toast(
         transition.to === 'Cancelled' ? t('Order cancelled') : t('Order updated'),
         'success',
-        transition.label,
+        t(transition.label),
       );
       setTransition(null);
       setNote('');
@@ -139,7 +141,7 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                 setNote('');
               }}
             >
-              {item.label}
+              {t(item.label)}
             </Button>
           ))}
         </div>
@@ -253,9 +255,9 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                 {data.events.map((event) => (
                   <li key={event.id} className="relative">
                     <span className="absolute -left-[21px] top-1 flex size-2 items-center justify-center rounded-full border-2 border-white bg-brand-500" />
-                    <p className="text-[12.5px] leading-5 text-ink-soft">{event.message}</p>
+                    <p className="text-[12.5px] leading-5 text-ink-soft">{eventLabel(event.type, event.message)}</p>
                     <p className="mt-0.5 text-[10.5px] text-faint">
-                      {event.author ?? t('System')} · {formatDateTime(event.createdAt)} ·{' '}
+                      {eventAuthor(event.author)} · {formatDateTime(event.createdAt)} ·{' '}
                       {relativeTime(event.createdAt)}
                     </p>
                   </li>
@@ -337,7 +339,7 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
       <Modal
         open={Boolean(transition)}
         onClose={() => setTransition(null)}
-        title={transition?.label ?? t('Update order')}
+        title={transition ? t(transition.label) : t('Update order')}
         description={
           transition
             ? t('Move the order from {from} to {to}.', {
@@ -357,7 +359,7 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               loading={applying}
               onClick={applyTransition}
             >
-              {transition?.label ?? t('Apply')}
+              {transition ? t(transition.label) : t('Apply')}
             </Button>
           </>
         }

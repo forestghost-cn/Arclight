@@ -498,15 +498,15 @@ function RolesTab() {
         : data?.items.map((role) => (
             <Card key={role.id} className="flex flex-col p-5">
               <div className="flex items-center justify-between">
-                <h3 className="text-[14px] font-semibold text-ink">{role.name}</h3>
+                <h3 className="text-[14px] font-semibold text-ink">{t(role.name)}</h3>
                 <Badge tone={ROLE_TONE[role.id] ?? 'gray'}>{roleLabel(t, role.id)}</Badge>
               </div>
-              <p className="mt-2 flex-1 text-[12px] leading-5 text-muted">{role.description}</p>
+              <p className="mt-2 flex-1 text-[12px] leading-5 text-muted">{t(role.description)}</p>
               <div className="mt-4 space-y-1.5 border-t border-line pt-3">
                 {role.permissions.map((permission) => (
                   <div key={permission} className="flex items-center gap-1.5 text-[11.5px] text-ink-soft">
                     <Icon name="check" size={12} className="text-brand-600" />
-                    {permission}
+                    {t(permission)}
                   </div>
                 ))}
               </div>

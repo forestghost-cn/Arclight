@@ -19,7 +19,7 @@ import {
   Th,
 } from '@/components/ui';
 import { useApi } from '@/lib/api';
-import { compactMoney, cn, money, relativeTime, stateLabel, stateTone } from '@/lib/format';
+import { compactMoney, cn, eventAuthor, eventLabel, money, relativeTime, stateLabel, stateTone } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type { DashboardData } from '@/lib/types';
 
@@ -335,10 +335,10 @@ function DashboardContent() {
                     <li key={event.id} className="relative">
                       <span className="absolute -left-[21px] top-1 size-2 rounded-full border-2 border-white bg-brand-500" />
                       <p className="text-[12px] leading-5 text-ink-soft">
-                        <span className="font-medium text-ink">{event.orderCode}</span> — {event.message}
+                        <span className="font-medium text-ink">{event.orderCode}</span> — {eventLabel(event.type, event.message)}
                       </p>
                       <p className="mt-0.5 text-[10.5px] text-faint">
-                        {event.author ?? t('System')} · {relativeTime(event.createdAt)}
+                        {eventAuthor(event.author)} · {relativeTime(event.createdAt)}
                       </p>
                     </li>
                   ))}

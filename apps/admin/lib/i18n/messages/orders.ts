@@ -64,6 +64,14 @@ const messages: Record<string, string> = {
   'Note (optional)': '备注（可选）',
   'Stored on the order timeline and visible to operators.': '将记录在订单时间线上，运营人员可见。',
   'e.g. Tracking number added': '例如：已添加物流单号',
+
+  'Add items and place order': '添加商品并下单',
+  'Place order': '提交订单',
+  'Authorize payment': '授权付款',
+  'Settle payment': '结算付款',
+  'Mark as shipped': '标记为已发货',
+  'Mark as delivered': '标记为已送达',
+  'Cancel order': '取消订单',
 };
 
 export default messages;

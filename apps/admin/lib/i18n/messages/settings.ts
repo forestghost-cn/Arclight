@@ -147,6 +147,20 @@ const messages: Record<string, string> = {
   'Keys stored': '已存储的键数量',
   'Seeded on first boot': '首次启动时初始化',
   'yes': '是',
+
+  'Unrestricted access to every module, including administrators and system tools.':
+    '可访问全部模块，包括管理员与系统工具。',
+  'Can manage products, orders, customers and settings, but cannot change roles.':
+    '可管理商品、订单、客户与设置，但不能更改角色。',
+  'Read-only access to dashboards, orders, products and customers.':
+    '仅可查看仪表盘、订单、商品与客户。',
+  'All permissions': '全部权限',
+  'Read catalog': '查看商品目录',
+  'Update catalog': '修改商品目录',
+  'Read & update orders': '查看并修改订单',
+  'Read & update customers': '查看并修改客户',
+  'Read orders': '查看订单',
+  'Read customers': '查看客户',
 };
 
 export default messages;

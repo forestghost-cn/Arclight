@@ -16,11 +16,17 @@ export type Translate = (key: string, vars?: Record<string, string | number>) =>
 
 /** Restores the persisted locale after hydration and keeps <html lang> in sync. */
 export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const locale = useLocale();
+
   useEffect(() => {
     const stored = readStoredLocale();
     if (stored !== getLocale()) setLocale(stored);
-    document.documentElement.lang = getLocale() === 'zh' ? 'zh-CN' : 'en';
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+    document.title = translate('Arclight Admin', undefined, locale);
+  }, [locale]);
 
   return <>{children}</>;
 }
