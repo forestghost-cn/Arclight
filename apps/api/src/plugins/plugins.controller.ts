@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { PluginsService, SetPluginEnabledDto } from './plugins.service';
 import { Roles } from '../common/decorators';
@@ -32,9 +32,9 @@ export class PluginsController {
 
   @Get('csv-export/orders.csv')
   @Roles('admin')
-  @Header('Content-Type', 'text/csv; charset=utf-8')
   async exportOrders(@Res({ passthrough: true }) res: Response) {
     const csv = await this.plugins.exportOrdersCsv();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="orders.csv"');
     return csv;
   }
