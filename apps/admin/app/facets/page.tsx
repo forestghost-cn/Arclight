@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppShell } from '@/components/shell';
 import { Icon } from '@/components/icons';
 import {
@@ -44,6 +44,22 @@ export default function FacetsPage() {
   const [values, setValues] = useState<FacetFormValue[]>([{ name: '', code: '' }]);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [translationLanguage, setTranslationLanguage] = useState('zh');
+  const [translation, setTranslation] = useState({ name: '', description: '', slug: '' });
+  const [translationBusy, setTranslationBusy] = useState(false);
+
+  const translationLanguages = ['zh', 'de', 'fr'];
+  const hasTranslation = (language: string) =>
+    Boolean(editing?.translations?.some((item) => item.language === language));
+
+  useEffect(() => {
+    const existing = editing?.translations?.find((item) => item.language === translationLanguage);
+    setTranslation({
+      name: existing?.name ?? '',
+      description: existing?.description ?? '',
+      slug: existing?.slug ?? '',
+    });
+  }, [editing, translationLanguage]);
 
   function openCreate() {
     setEditing(null);
@@ -94,6 +110,66 @@ export default function FacetsPage() {
       setFormError((cause as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveTranslation() {
+    if (!editing) return;
+    if (!translation.name.trim()) {
+      setFormError(t('Translated name is required'));
+      return;
+    }
+    setTranslationBusy(true);
+    setFormError(null);
+    try {
+      await api(`/facets/${editing.id}/translations/${translationLanguage}`, {
+        method: 'PUT',
+        body: JSON.stringify(translation),
+      });
+      setEditing((current) =>
+        current
+          ? {
+              ...current,
+              translations: [
+                ...(current.translations ?? []).filter(
+                  (item) => item.language !== translationLanguage,
+                ),
+                { language: translationLanguage, ...translation },
+              ],
+            }
+          : current,
+      );
+      toast(t('Translation saved'), 'success', translationLanguage.toUpperCase());
+      refetch();
+    } catch (cause) {
+      setFormError((cause as Error).message);
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
+
+  async function removeTranslation() {
+    if (!editing) return;
+    setTranslationBusy(true);
+    try {
+      await api(`/facets/${editing.id}/translations/${translationLanguage}`, { method: 'DELETE' });
+      setEditing((current) =>
+        current
+          ? {
+              ...current,
+              translations: (current.translations ?? []).filter(
+                (item) => item.language !== translationLanguage,
+              ),
+            }
+          : current,
+      );
+      setTranslation({ name: '', description: '', slug: '' });
+      toast(t('Translation removed'), 'success', translationLanguage.toUpperCase());
+      refetch();
+    } catch (cause) {
+      setFormError((cause as Error).message);
+    } finally {
+      setTranslationBusy(false);
     }
   }
 
@@ -249,6 +325,64 @@ export default function FacetsPage() {
           <Field label={t('Description')}>
             <Textarea value={description} onChange={(event) => setDescription(event.target.value)} />
           </Field>
+
+          {editing ? (
+            <div className="space-y-3 rounded-xl border border-line bg-canvas/40 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[12px] font-medium text-ink-soft">{t('Translations')}</p>
+                <select
+                  value={translationLanguage}
+                  onChange={(event) => setTranslationLanguage(event.target.value)}
+                  className="h-8 rounded-lg border border-line bg-white px-2 text-[12px] text-ink focus:border-brand-300 focus:outline-none"
+                >
+                  {translationLanguages.map((language) => (
+                    <option key={language} value={language}>
+                      {language.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Field label={t('Name')}>
+                <Input
+                  value={translation.name}
+                  onChange={(event) =>
+                    setTranslation((current) => ({ ...current, name: event.target.value }))
+                  }
+                />
+              </Field>
+              <Field label={t('Slug')} hint={t('Leave empty to keep the base URL.')}>
+                <Input
+                  value={translation.slug}
+                  onChange={(event) =>
+                    setTranslation((current) => ({ ...current, slug: event.target.value }))
+                  }
+                />
+              </Field>
+              <Field label={t('Description')}>
+                <Textarea
+                  value={translation.description}
+                  onChange={(event) =>
+                    setTranslation((current) => ({ ...current, description: event.target.value }))
+                  }
+                />
+              </Field>
+              <div className="flex justify-end gap-2">
+                {hasTranslation(translationLanguage) ? (
+                  <Button
+                    size="sm"
+                    variant="dangerGhost"
+                    loading={translationBusy}
+                    onClick={removeTranslation}
+                  >
+                    {t('Remove translation')}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="primary" loading={translationBusy} onClick={saveTranslation}>
+                  {t('Save translation')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           <div>
             <div className="mb-2 flex items-center justify-between">

@@ -28,6 +28,19 @@ const messages: Record<string, string> = {
   Yes: '是',
   No: '否',
   All: '全部',
+
+  // Entity translations
+  Translations: '翻译',
+  'Translation saved': '翻译已保存',
+  'Translation removed': '翻译已删除',
+  'Could not save translation': '无法保存翻译',
+  'Could not remove translation': '无法删除翻译',
+  'Translated name is required': '翻译名称不能为空',
+  'Save translation': '保存翻译',
+  'Remove translation': '删除翻译',
+  'Leave empty to keep the base URL.': '留空则沿用原始 URL。',
+  'Translations override the base content. Fields without a translation fall back to {language}.':
+    '译文会覆盖基础内容；未填写的字段回退为 {language}。',
   None: '无',
   Optional: '可选',
   Required: '必填',

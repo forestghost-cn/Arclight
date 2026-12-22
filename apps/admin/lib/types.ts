@@ -80,11 +80,21 @@ export interface Variant {
   enabled: boolean;
 }
 
+export interface Translation {
+  language: string;
+  name: string;
+  description: string;
+  slug: string;
+}
+
 export interface ProductDetail {
   id: number;
   name: string;
   slug: string;
   description: string;
+  language: string;
+  defaultLanguage: string;
+  translations: Translation[];
   enabled: boolean;
   featuredAsset: string | null;
   collectionId: number | null;
@@ -117,6 +127,8 @@ export interface Facet {
   name: string;
   code: string;
   description: string;
+  language?: string;
+  translations?: Translation[];
   valueCount: number;
   productCount: number;
   values: FacetValue[];
@@ -158,6 +170,8 @@ export interface Collection {
   name: string;
   slug: string;
   description: string;
+  language?: string;
+  translations?: Translation[];
   parentId: number | null;
   depth: number;
   path: string;

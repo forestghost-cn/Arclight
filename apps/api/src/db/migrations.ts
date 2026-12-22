@@ -289,4 +289,62 @@ ALTER TABLE product DROP COLUMN IF EXISTS channel_id;
 ALTER TABLE channel DROP COLUMN IF EXISTS is_default;
 `,
   },
+  {
+    version: '006',
+    name: 'entity_translations',
+    sql: `
+CREATE TABLE IF NOT EXISTS product_translation (
+  id serial PRIMARY KEY,
+  product_id integer NOT NULL REFERENCES product(id) ON DELETE CASCADE,
+  channel_id integer REFERENCES channel(id) ON DELETE CASCADE,
+  language text NOT NULL,
+  name text NOT NULL,
+  description text,
+  slug text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (product_id, language)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_product_translation_slug
+  ON product_translation(channel_id, language, lower(slug)) WHERE slug IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_product_translation_language
+  ON product_translation(language);
+
+CREATE TABLE IF NOT EXISTS collection_translation (
+  id serial PRIMARY KEY,
+  collection_id integer NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+  language text NOT NULL,
+  name text NOT NULL,
+  description text,
+  slug text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (collection_id, language)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_translation_slug
+  ON collection_translation(language, lower(slug)) WHERE slug IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS facet_translation (
+  id serial PRIMARY KEY,
+  facet_id integer NOT NULL REFERENCES facet(id) ON DELETE CASCADE,
+  language text NOT NULL,
+  name text NOT NULL,
+  description text,
+  slug text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (facet_id, language)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_facet_translation_slug
+  ON facet_translation(language, lower(slug)) WHERE slug IS NOT NULL;
+`,
+    downSql: `
+DROP TABLE IF EXISTS facet_translation;
+DROP TABLE IF EXISTS collection_translation;
+DROP TABLE IF EXISTS product_translation;
+`,
+  },
 ];

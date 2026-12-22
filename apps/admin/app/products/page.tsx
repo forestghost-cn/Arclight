@@ -261,6 +261,29 @@ function ProductDetailView({
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [translationLanguage, setTranslationLanguage] = useState('zh');
+  const [translation, setTranslation] = useState({ name: '', description: '', slug: '' });
+  const [translationBusy, setTranslationBusy] = useState(false);
+
+  const defaultLanguage = data?.defaultLanguage ?? 'en';
+  const translationLanguages = ['zh', 'de', 'fr'].filter((language) => language !== defaultLanguage);
+  const hasTranslation = (language: string) =>
+    Boolean(data?.translations?.some((item) => item.language === language));
+
+  useEffect(() => {
+    if (!data) return;
+    const options = ['zh', 'de', 'fr'].filter((language) => language !== data.defaultLanguage);
+    setTranslationLanguage((current) => (options.includes(current) ? current : options[0]));
+  }, [data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const existing = data?.translations?.find((item) => item.language === translationLanguage);
+    setTranslation({
+      name: existing?.name ?? '',
+      description: existing?.description ?? '',
+      slug: existing?.slug ?? '',
+    });
+  }, [translationLanguage, data]);
 
   useEffect(() => {
     if (!data) return;
@@ -327,6 +350,41 @@ function ProductDetailView({
       toast(t('Could not save product'), 'error', (cause as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveTranslation() {
+    if (!translation.name.trim()) {
+      toast(t('Translated name is required'), 'error');
+      return;
+    }
+    setTranslationBusy(true);
+    try {
+      await api(`/products/${id}/translations/${translationLanguage}`, {
+        method: 'PUT',
+        body: JSON.stringify(translation),
+      });
+      toast(t('Translation saved'), 'success', translationLanguage.toUpperCase());
+      refetch();
+      onChanged();
+    } catch (cause) {
+      toast(t('Could not save translation'), 'error', (cause as Error).message);
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
+
+  async function removeTranslation() {
+    setTranslationBusy(true);
+    try {
+      await api(`/products/${id}/translations/${translationLanguage}`, { method: 'DELETE' });
+      toast(t('Translation removed'), 'success', translationLanguage.toUpperCase());
+      refetch();
+      onChanged();
+    } catch (cause) {
+      toast(t('Could not remove translation'), 'error', (cause as Error).message);
+    } finally {
+      setTranslationBusy(false);
     }
   }
 
@@ -408,6 +466,7 @@ function ProductDetailView({
               { id: 'details', label: t('Details') },
               { id: 'variants', label: t('Variants'), count: form.variants.length },
               { id: 'facets', label: t('Facets'), count: form.facetValueIds.length },
+              { id: 'translations', label: t('Translations'), count: data.translations?.length ?? 0 },
               { id: 'media', label: t('Media') },
             ]}
             active={tab}
@@ -683,6 +742,74 @@ function ProductDetailView({
                 ))}
               </div>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'translations' ? (
+          <div className="space-y-4 p-5">
+            <p className="text-[12px] text-muted">
+              {t(
+                'Translations override the base content. Fields without a translation fall back to {language}.',
+                { language: defaultLanguage.toUpperCase() },
+              )}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {translationLanguages.map((language) => (
+                <button
+                  key={language}
+                  type="button"
+                  onClick={() => setTranslationLanguage(language)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] transition',
+                    translationLanguage === language
+                      ? 'border-brand-300 bg-brand-50 font-medium text-brand-800'
+                      : 'border-line bg-white text-ink-soft hover:border-line-strong',
+                  )}
+                >
+                  {language.toUpperCase()}
+                  {hasTranslation(language) ? (
+                    <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Field label={t('Name')}>
+                <Input
+                  value={translation.name}
+                  onChange={(event) =>
+                    setTranslation((current) => ({ ...current, name: event.target.value }))
+                  }
+                />
+              </Field>
+              <Field label={t('Slug')} hint={t('Leave empty to keep the base URL.')}>
+                <Input
+                  value={translation.slug}
+                  onChange={(event) =>
+                    setTranslation((current) => ({ ...current, slug: event.target.value }))
+                  }
+                />
+              </Field>
+            </div>
+            <Field label={t('Description')}>
+              <Textarea
+                value={translation.description}
+                onChange={(event) =>
+                  setTranslation((current) => ({ ...current, description: event.target.value }))
+                }
+                className="min-h-[120px]"
+              />
+            </Field>
+            <div className="flex justify-end gap-2">
+              {hasTranslation(translationLanguage) ? (
+                <Button variant="dangerGhost" loading={translationBusy} onClick={removeTranslation}>
+                  {t('Remove translation')}
+                </Button>
+              ) : null}
+              <Button variant="primary" loading={translationBusy} onClick={saveTranslation}>
+                {t('Save translation')}
+              </Button>
+            </div>
           </div>
         ) : null}
 

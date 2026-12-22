@@ -7,9 +7,10 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
-import { ArrayNotEmpty, IsArray, IsIn, IsInt } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { CatalogService } from './catalog.service';
 import {
   CreateCollectionDto,
@@ -29,6 +30,20 @@ class BulkActionDto {
   action!: 'enable' | 'disable' | 'delete';
 }
 
+class TranslationDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  slug?: string;
+}
+
 @Controller('products')
 export class CatalogController {
   constructor(private readonly catalog: CatalogService) {}
@@ -46,8 +61,8 @@ export class CatalogController {
   }
 
   @Get(':id')
-  detail(@Param('id', ParseIntPipe) id: number) {
-    return this.catalog.getProduct(id);
+  detail(@Param('id', ParseIntPipe) id: number, @Query() query: Record<string, string>) {
+    return this.catalog.getProduct(id, query);
   }
 
   @Post()
@@ -67,6 +82,22 @@ export class CatalogController {
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.catalog.deleteProduct(id);
   }
+
+  @Put(':id/translations/:language')
+  @Roles('admin')
+  saveTranslation(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('language') language: string,
+    @Body() dto: TranslationDto,
+  ) {
+    return this.catalog.saveProductTranslation(id, language, dto);
+  }
+
+  @Delete(':id/translations/:language')
+  @Roles('admin')
+  removeTranslation(@Param('id', ParseIntPipe) id: number, @Param('language') language: string) {
+    return this.catalog.removeProductTranslation(id, language);
+  }
 }
 
 @Controller('collections')
@@ -74,8 +105,8 @@ export class CollectionController {
   constructor(private readonly catalog: CatalogService) {}
 
   @Get()
-  list() {
-    return this.catalog.listCollections();
+  list(@Query() query: Record<string, string>) {
+    return this.catalog.listCollections(query);
   }
 
   @Post()
@@ -94,5 +125,21 @@ export class CollectionController {
   @Roles('admin')
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.catalog.deleteCollection(id);
+  }
+
+  @Put(':id/translations/:language')
+  @Roles('admin')
+  saveTranslation(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('language') language: string,
+    @Body() dto: TranslationDto,
+  ) {
+    return this.catalog.saveCollectionTranslation(id, language, dto);
+  }
+
+  @Delete(':id/translations/:language')
+  @Roles('admin')
+  removeTranslation(@Param('id', ParseIntPipe) id: number, @Param('language') language: string) {
+    return this.catalog.removeCollectionTranslation(id, language);
   }
 }

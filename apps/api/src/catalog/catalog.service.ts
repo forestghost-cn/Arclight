@@ -66,16 +66,41 @@ export class CatalogService {
     ]);
   }
 
+  /** Resolves the requested language against the channel's default language. */
+  private async languageFor(raw: Record<string, unknown>): Promise<{
+    language: string;
+    defaultLanguage: string;
+    localized: boolean;
+  }> {
+    const channel = await this.channels.active();
+    const requested = String(raw.language ?? '').trim().toLowerCase();
+    const language = /^[a-z]{2}(-[a-z]{2})?$/.test(requested) ? requested : channel.defaultLanguage;
+    return {
+      language,
+      defaultLanguage: channel.defaultLanguage,
+      localized: language !== channel.defaultLanguage,
+    };
+  }
+
+  private normalizeLanguage(value: string): string {
+    const language = String(value ?? '').trim().toLowerCase();
+    if (!/^[a-z]{2}(-[a-z]{2})?$/.test(language)) {
+      throw new BadRequestException('A language must be a code such as "de" or "pt-br"');
+    }
+    return language;
+  }
+
   async listProducts(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
     const channelId = await this.channels.activeId();
+    const { language, localized } = await this.languageFor(raw);
     const search = searchTerm(raw.search);
     const collectionId = raw.collectionId ? Number(raw.collectionId) : null;
     const enabled =
       raw.enabled === 'true' ? true : raw.enabled === 'false' ? false : null;
     const sort = SORT_OPTIONS[String(raw.sort ?? 'newest')] ? String(raw.sort ?? 'newest') : 'newest';
 
-    const key = `va:catalog:products:${await this.cache.version('catalog')}:${channelId}:${JSON.stringify({
+    const key = `va:catalog:products:${await this.cache.version('catalog')}:${channelId}:${language}:${JSON.stringify({
       search,
       collectionId,
       enabled,
@@ -93,7 +118,9 @@ export class CatalogService {
     if (search) {
       args.push(`%${escapeLike(search)}%`);
       where.push(
-        `(p.name ILIKE $${args.length} OR p.slug ILIKE $${args.length} OR EXISTS (
+        `(p.name ILIKE $${args.length} OR p.slug ILIKE $${args.length}${
+          localized ? ` OR pt.name ILIKE $${args.length} OR pt.slug ILIKE $${args.length}` : ''
+        } OR EXISTS (
            SELECT 1 FROM product_variant sv WHERE sv.product_id = p.id AND sv.sku ILIKE $${args.length}
          ))`,
       );
@@ -112,15 +139,27 @@ export class CatalogService {
       where.push(`p.enabled = $${args.length}`);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const translationJoin = localized
+      ? `LEFT JOIN product_translation pt ON pt.product_id = p.id AND pt.language = $${args.length + 1}`
+      : '';
+    if (localized) args.push(language);
+    const nameExpr = localized ? 'COALESCE(pt.name, p.name)' : 'p.name';
+    const slugExpr = localized ? 'COALESCE(pt.slug, p.slug)' : 'p.slug';
+    const descriptionExpr = localized ? 'COALESCE(pt.description, p.description)' : 'p.description';
+    const orderBy =
+      sort === 'name' || sort === 'name_desc'
+        ? `${nameExpr} ${sort === 'name' ? 'ASC' : 'DESC'}`
+        : SORT_OPTIONS[sort];
 
     const totalRow = await this.db.queryOne<{ total: number }>(
-      `SELECT COUNT(*)::int AS total FROM product p ${whereSql}`,
+      `SELECT COUNT(*)::int AS total FROM product p ${translationJoin} ${whereSql}`,
       args,
     );
 
     const rows = await this.db.query<Record<string, unknown>>(
-      `SELECT p.id, p.name, p.slug, p.description, p.enabled, p.featured_asset,
-              p.collection_id, p.created_at, p.updated_at, c.name AS collection_name,
+      `SELECT p.id, ${nameExpr} AS name, ${slugExpr} AS slug, ${descriptionExpr} AS description,
+              p.enabled, p.featured_asset, p.collection_id, p.created_at, p.updated_at,
+              c.name AS collection_name,
               COUNT(v.id)::int AS variant_count,
               COALESCE(MIN(v.price_cents), 0)::int AS min_price,
               COALESCE(MAX(v.price_cents), 0)::int AS max_price,
@@ -128,9 +167,10 @@ export class CatalogService {
        FROM product p
        LEFT JOIN collection c ON c.id = p.collection_id
        LEFT JOIN product_variant v ON v.product_id = p.id
+       ${translationJoin}
        ${whereSql}
-       GROUP BY p.id, c.name
-       ORDER BY ${SORT_OPTIONS[sort]}
+       GROUP BY p.id, c.name${localized ? ', pt.name, pt.slug, pt.description' : ''}
+       ORDER BY ${orderBy}
        LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
       [...args, pageSize, offset],
     );
@@ -182,13 +222,20 @@ export class CatalogService {
     return payload;
   }
 
-  async getProduct(id: number) {
+  async getProduct(id: number, raw: Record<string, unknown> = {}) {
     const channelId = await this.channels.activeId();
+    const { language, defaultLanguage, localized } = await this.languageFor(raw);
     const row = await this.db.queryOne<Record<string, unknown>>(
-      `SELECT p.*, c.name AS collection_name FROM product p
+      `SELECT p.*,
+              ${localized ? 'COALESCE(pt.name, p.name)' : 'NULL'} AS localized_name,
+              ${localized ? 'COALESCE(pt.slug, p.slug)' : 'NULL'} AS localized_slug,
+              ${localized ? 'COALESCE(pt.description, p.description)' : 'NULL'} AS localized_description,
+              c.name AS collection_name
+       FROM product p
        LEFT JOIN collection c ON c.id = p.collection_id
+       ${localized ? `LEFT JOIN product_translation pt ON pt.product_id = p.id AND pt.language = $3` : ''}
        WHERE p.id = $1 AND p.channel_id = $2`,
-      [id, channelId],
+      localized ? [id, channelId, language] : [id, channelId],
     );
     if (!row) throw new NotFoundException('Product not found');
     const variants = await this.db.query<Record<string, unknown>>(
@@ -215,11 +262,24 @@ export class CatalogService {
       collections.length === 0 && row.collection_id
         ? [{ id: num(row.collection_id), name: row.collection_name, slug: null }]
         : collections;
+    const translations = await this.db.query<Record<string, unknown>>(
+      `SELECT language, name, description, slug FROM product_translation
+       WHERE product_id = $1 ORDER BY language ASC`,
+      [id],
+    );
     return {
       id: num(row.id),
-      name: row.name,
-      slug: row.slug,
-      description: row.description ?? '',
+      name: row.localized_name ?? row.name,
+      slug: row.localized_slug ?? row.slug,
+      description: row.localized_description ?? row.description ?? '',
+      language,
+      defaultLanguage,
+      translations: translations.map((translation) => ({
+        language: translation.language,
+        name: translation.name,
+        description: translation.description ?? '',
+        slug: translation.slug ?? '',
+      })),
       enabled: row.enabled,
       featuredAsset: row.featured_asset,
       collectionId: row.collection_id ? num(row.collection_id) : null,
@@ -476,8 +536,9 @@ export class CatalogService {
     return { deleted: ids.length };
   }
 
-  async listCollections() {
+  async listCollections(raw: Record<string, unknown> = {}) {
     const channelId = await this.channels.activeId();
+    const { language, localized } = await this.languageFor(raw);
     // Walk the tree so parents always precede their children in the flat list.
     const rows = await this.db.query<Record<string, unknown>>(
       `WITH RECURSIVE tree AS (
@@ -489,28 +550,146 @@ export class CatalogService {
                 t.path || ' / ' || c.name
          FROM collection c JOIN tree t ON c.parent_id = t.id
        )
-       SELECT t.*, (
+       SELECT t.*,
+              ${localized ? 'COALESCE(ct.name, t.name)' : 'NULL'} AS localized_name,
+              ${localized ? 'COALESCE(ct.slug, t.slug)' : 'NULL'} AS localized_slug,
+              ${localized ? 'COALESCE(ct.description, t.description)' : 'NULL'} AS localized_description,
+              (
          SELECT COUNT(DISTINCT p.id)::int FROM product p
          WHERE p.channel_id = $1 AND (p.collection_id = t.id OR EXISTS (
            SELECT 1 FROM product_collection pc
            WHERE pc.product_id = p.id AND pc.collection_id = t.id
          ))
        ) AS product_count
-       FROM tree t ORDER BY t.path ASC`,
-      [channelId],
+       FROM tree t
+       ${localized ? `LEFT JOIN collection_translation ct ON ct.collection_id = t.id AND ct.language = $2` : ''}
+       ORDER BY t.path ASC`,
+      localized ? [channelId, language] : [channelId],
     );
+    const ids = rows.map((row) => num(row.id));
+    const translations = ids.length
+      ? await this.db.query<Record<string, unknown>>(
+          `SELECT collection_id, language, name, description, slug
+           FROM collection_translation WHERE collection_id = ANY($1) ORDER BY language ASC`,
+          [ids],
+        )
+      : [];
     return {
       items: rows.map((row) => ({
         id: num(row.id),
-        name: row.name,
-        slug: row.slug,
-        description: row.description ?? '',
+        name: row.localized_name ?? row.name,
+        slug: row.localized_slug ?? row.slug,
+        description: row.localized_description ?? row.description ?? '',
+        language,
+        translations: translations
+          .filter((translation) => num(translation.collection_id) === num(row.id))
+          .map((translation) => ({
+            language: translation.language,
+            name: translation.name,
+            description: translation.description ?? '',
+            slug: translation.slug ?? '',
+          })),
         parentId: row.parent_id === null ? null : num(row.parent_id),
         depth: num(row.depth),
         path: String(row.path),
         productCount: num(row.product_count),
       })),
     };
+  }
+
+  /** Creates or replaces the translation of one product in one language. */
+  async saveProductTranslation(
+    id: number,
+    language: string,
+    dto: { name: string; description?: string; slug?: string },
+  ) {
+    const channelId = await this.channels.activeId();
+    const lang = this.normalizeLanguage(language);
+    const product = await this.db.queryOne(
+      'SELECT id FROM product WHERE id = $1 AND channel_id = $2',
+      [id, channelId],
+    );
+    if (!product) throw new NotFoundException('Product not found');
+    const name = String(dto.name ?? '').trim();
+    if (!name) throw new BadRequestException('A translated name is required');
+    const slug = dto.slug?.trim() ? slugify(dto.slug) : null;
+    if (slug) {
+      const duplicate = await this.db.queryOne(
+        `SELECT product_id FROM product_translation
+         WHERE language = $1 AND channel_id = $2 AND lower(slug) = lower($3) AND product_id <> $4`,
+        [lang, channelId, slug, id],
+      );
+      if (duplicate) throw new ConflictException(`The slug "${slug}" is already used in "${lang}"`);
+    }
+    await this.db.query(
+      `INSERT INTO product_translation (product_id, channel_id, language, name, description, slug)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (product_id, language) DO UPDATE SET
+         name = EXCLUDED.name, description = EXCLUDED.description, slug = EXCLUDED.slug,
+         channel_id = EXCLUDED.channel_id, updated_at = now()`,
+      [id, channelId, lang, name, dto.description ?? '', slug],
+    );
+    await this.invalidate();
+    return { language: lang, name, description: dto.description ?? '', slug: slug ?? '' };
+  }
+
+  async removeProductTranslation(id: number, language: string) {
+    const channelId = await this.channels.activeId();
+    const lang = this.normalizeLanguage(language);
+    const product = await this.db.queryOne(
+      'SELECT id FROM product WHERE id = $1 AND channel_id = $2',
+      [id, channelId],
+    );
+    if (!product) throw new NotFoundException('Product not found');
+    await this.db.query(
+      'DELETE FROM product_translation WHERE product_id = $1 AND language = $2',
+      [id, lang],
+    );
+    await this.invalidate();
+    return { ok: true };
+  }
+
+  async saveCollectionTranslation(
+    id: number,
+    language: string,
+    dto: { name: string; description?: string; slug?: string },
+  ) {
+    const lang = this.normalizeLanguage(language);
+    const existing = await this.db.queryOne('SELECT id FROM collection WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundException('Collection not found');
+    const name = String(dto.name ?? '').trim();
+    if (!name) throw new BadRequestException('A translated name is required');
+    const slug = dto.slug?.trim() ? slugify(dto.slug) : null;
+    if (slug) {
+      const duplicate = await this.db.queryOne(
+        `SELECT collection_id FROM collection_translation
+         WHERE language = $1 AND lower(slug) = lower($2) AND collection_id <> $3`,
+        [lang, slug, id],
+      );
+      if (duplicate) throw new ConflictException(`The slug "${slug}" is already used in "${lang}"`);
+    }
+    await this.db.query(
+      `INSERT INTO collection_translation (collection_id, language, name, description, slug)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (collection_id, language) DO UPDATE SET
+         name = EXCLUDED.name, description = EXCLUDED.description, slug = EXCLUDED.slug,
+         updated_at = now()`,
+      [id, lang, name, dto.description ?? '', slug],
+    );
+    await this.invalidate();
+    return { language: lang, name, description: dto.description ?? '', slug: slug ?? '' };
+  }
+
+  async removeCollectionTranslation(id: number, language: string) {
+    const lang = this.normalizeLanguage(language);
+    const existing = await this.db.queryOne('SELECT id FROM collection WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundException('Collection not found');
+    await this.db.query(
+      'DELETE FROM collection_translation WHERE collection_id = $1 AND language = $2',
+      [id, lang],
+    );
+    await this.invalidate();
+    return { ok: true };
   }
 
   private async assertValidParent(id: number | null, parentId: number | null): Promise<void> {
