@@ -10,6 +10,7 @@ import { config } from '../config';
 import { DbService } from '../db/db.service';
 import { QueueService } from '../infra/queue.service';
 import { PluginsService } from '../plugins/plugins.service';
+import { ChannelsService } from '../channels/channels.service';
 import { escapeLike, iso, num, pagination, searchTerm } from '../common/http';
 
 export const NOTIFICATION_STATUSES = ['queued', 'sent', 'failed'] as const;
@@ -141,6 +142,7 @@ export class NotificationsService implements OnModuleInit {
     private readonly db: DbService,
     private readonly queue: QueueService,
     private readonly plugins: PluginsService,
+    private readonly channels: ChannelsService,
   ) {}
 
   onModuleInit(): void {
@@ -171,11 +173,16 @@ export class NotificationsService implements OnModuleInit {
 
   async list(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
+    const channelId = await this.channels.activeId();
     const status = String(raw.status ?? '').trim();
     const search = searchTerm(raw.search);
 
-    const where: string[] = [];
-    const args: unknown[] = [];
+    // Administrative mails have no order and stay visible in every channel;
+    // order notifications follow the order's channel.
+    const where: string[] = [
+      `(order_id IS NULL OR order_id IN (SELECT id FROM shop_order WHERE channel_id = $1))`,
+    ];
+    const args: unknown[] = [channelId];
     if (status && (NOTIFICATION_STATUSES as readonly string[]).includes(status)) {
       args.push(status);
       where.push(`status = $${args.length}`);
@@ -202,7 +209,8 @@ export class NotificationsService implements OnModuleInit {
       args,
     );
     const counts = await this.db.query<{ status: string; count: number }>(
-      'SELECT status, COUNT(*)::int AS count FROM email_outbox GROUP BY status',
+      `SELECT status, COUNT(*)::int AS count FROM email_outbox ${whereSql} GROUP BY status`,
+      args,
     );
     const statusCounts: Record<string, number> = {};
     for (const item of counts) statusCounts[item.status] = num(item.count);
@@ -221,9 +229,11 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async detail(id: number) {
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM email_outbox WHERE id = $1',
-      [id],
+      `SELECT * FROM email_outbox WHERE id = $1
+         AND (order_id IS NULL OR order_id IN (SELECT id FROM shop_order WHERE channel_id = $2))`,
+      [id, channelId],
     );
     if (!row) throw new NotFoundException('Notification not found');
     return { ...this.map(row), bodyHtml: row.body_html };

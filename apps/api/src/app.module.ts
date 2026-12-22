@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { DbModule } from './db/db.module';
 import { InfraModule } from './infra/infra.module';
+import { ChannelsModule } from './channels/channels.module';
+import { ChannelMiddleware } from './channels/channels.middleware';
 import { AuthModule } from './auth/auth.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { OrdersModule } from './orders/orders.module';
@@ -26,6 +28,7 @@ import { AppController } from './app.controller';
   imports: [
     DbModule,
     InfraModule,
+    ChannelsModule,
     AuthModule,
     CatalogModule,
     OrdersModule,
@@ -50,4 +53,10 @@ import { AppController } from './app.controller';
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    // Channel resolution runs before the guards so every service and cache key
+    // downstream shares the same scope.
+    consumer.apply(ChannelMiddleware).forRoutes({ path: '{*splat}', method: RequestMethod.ALL });
+  }
+}

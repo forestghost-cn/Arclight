@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
+import { ChannelsService } from '../channels/channels.service';
 import { escapeLike, iso, num, pagination, searchTerm } from '../common/http';
 import { CreateCustomerDto, UpdateCustomerDto } from './customers.dto';
 
@@ -9,10 +10,12 @@ export class CustomersService {
   constructor(
     private readonly db: DbService,
     private readonly cache: CacheService,
+    private readonly channels: ChannelsService,
   ) {}
 
   async list(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
+    const channelId = await this.channels.activeId();
     const search = searchTerm(raw.search);
     const where: string[] = [];
     const args: unknown[] = [];
@@ -44,7 +47,7 @@ export class CustomersService {
          SELECT customer_id, COUNT(*) AS order_count,
                 SUM(total_cents) FILTER (WHERE state <> 'Cancelled') AS total_spent,
                 MAX(placed_at) AS last_order_at
-         FROM shop_order GROUP BY customer_id
+         FROM shop_order WHERE channel_id = $${args.length + 1} GROUP BY customer_id
        ) o ON o.customer_id = c.id
        LEFT JOIN (
          SELECT m.customer_id, string_agg(g.name, ', ' ORDER BY g.name) AS group_names
@@ -54,8 +57,8 @@ export class CustomersService {
        ) g ON g.customer_id = c.id
        ${whereSql}
        ORDER BY c.created_at DESC
-       LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
-      [...args, pageSize, offset],
+       LIMIT $${args.length + 2} OFFSET $${args.length + 3}`,
+      [...args, channelId, pageSize, offset],
     );
     const totalRow = await this.db.queryOne<{ total: number }>(
       `SELECT COUNT(*)::int AS total FROM customer c ${whereSql}`,
@@ -87,12 +90,13 @@ export class CustomersService {
   }
 
   async getCustomer(id: number) {
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<Record<string, unknown>>(
       `SELECT c.*, COUNT(o.id)::int AS order_count,
               COALESCE(SUM(o.total_cents) FILTER (WHERE o.state <> 'Cancelled'), 0)::bigint AS total_spent
-       FROM customer c LEFT JOIN shop_order o ON o.customer_id = c.id
+       FROM customer c LEFT JOIN shop_order o ON o.customer_id = c.id AND o.channel_id = $2
        WHERE c.id = $1 GROUP BY c.id`,
-      [id],
+      [id, channelId],
     );
     if (!row) throw new NotFoundException('Customer not found');
 
@@ -102,8 +106,9 @@ export class CustomersService {
     );
     const orders = await this.db.query<Record<string, unknown>>(
       `SELECT id, code, state, total_cents, placed_at FROM shop_order
-       WHERE customer_id = $1 ORDER BY placed_at DESC NULLS LAST LIMIT 20`,
-      [id],
+       WHERE customer_id = $1 AND channel_id = $2
+       ORDER BY placed_at DESC NULLS LAST LIMIT 20`,
+      [id, channelId],
     );
     const groups = await this.db.query<Record<string, unknown>>(
       `SELECT g.id, g.name FROM customer_group_member m

@@ -4,6 +4,7 @@ import { CacheService } from '../infra/cache.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PricingService, type PricingLineInput } from '../pricing/pricing.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { ChannelsService } from '../channels/channels.service';
 import { escapeLike, iso, num, pagination, searchTerm } from '../common/http';
 import { AuthUser } from '../common/decorators';
 
@@ -129,6 +130,7 @@ export class OrdersService {
     private readonly notifications: NotificationsService,
     private readonly pricing: PricingService,
     private readonly webhooks: WebhooksService,
+    private readonly channels: ChannelsService,
   ) {}
 
   private mapOrder(row: OrderRow) {
@@ -157,11 +159,12 @@ export class OrdersService {
 
   async list(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
+    const channelId = await this.channels.activeId();
     const state = String(raw.state ?? '').trim();
     const search = searchTerm(raw.search);
 
-    const where: string[] = [];
-    const args: unknown[] = [];
+    const where: string[] = ['o.channel_id = $1'];
+    const args: unknown[] = [channelId];
     if (state) {
       args.push(state);
       where.push(`o.state = $${args.length}`);
@@ -191,7 +194,8 @@ export class OrdersService {
       args,
     );
     const counts = await this.db.query<{ state: string; count: number }>(
-      'SELECT state, COUNT(*)::int AS count FROM shop_order GROUP BY state',
+      'SELECT state, COUNT(*)::int AS count FROM shop_order WHERE channel_id = $1 GROUP BY state',
+      [channelId],
     );
 
     const stateCounts: Record<string, number> = {};
@@ -213,11 +217,12 @@ export class OrdersService {
   }
 
   private async loadOrder(id: number): Promise<OrderRow> {
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<OrderRow>(
       `SELECT o.*, c.email AS customer_email, c.first_name, c.last_name
        FROM shop_order o LEFT JOIN customer c ON c.id = o.customer_id
-       WHERE o.id = $1`,
-      [id],
+       WHERE o.id = $1 AND o.channel_id = $2`,
+      [id, channelId],
     );
     if (!row) throw new NotFoundException('Order not found');
     return row;
@@ -352,7 +357,9 @@ export class OrdersService {
   }
 
   async formOptions() {
-    const [customers, variants, shippingMethods, paymentMethods, taxRate, channel] =
+    const channel = await this.channels.active();
+    const channelId = channel.id;
+    const [customers, variants, shippingMethods, paymentMethods, taxRate] =
       await Promise.all([
         this.db.query<Record<string, unknown>>(
           `SELECT id, email, first_name, last_name FROM customer ORDER BY created_at DESC LIMIT 100`,
@@ -360,18 +367,19 @@ export class OrdersService {
         this.db.query<Record<string, unknown>>(
           `SELECT v.id, v.sku, v.name, v.price_cents, v.stock_on_hand, p.name AS product_name
            FROM product_variant v JOIN product p ON p.id = v.product_id
-           WHERE v.enabled = true AND p.enabled = true
+           WHERE v.enabled = true AND p.enabled = true AND v.channel_id = $1
            ORDER BY p.name ASC, v.sku ASC LIMIT 500`,
+          [channelId],
         ),
         this.db.query<Record<string, unknown>>(
           `SELECT code, name, calculator, rate_cents, min_order_cents
-           FROM shipping_method WHERE enabled = true ORDER BY id ASC`,
+           FROM shipping_method WHERE enabled = true AND channel_id = $1 ORDER BY id ASC`,
+          [channelId],
         ),
         this.db.query<Record<string, unknown>>(
           `SELECT code, name FROM payment_method WHERE enabled = true ORDER BY id ASC`,
         ),
         this.taxRate(),
-        this.db.queryOne<{ currency: string }>('SELECT currency FROM channel ORDER BY id ASC LIMIT 1'),
       ]);
     return {
       customers: customers.map((row) => ({
@@ -395,25 +403,29 @@ export class OrdersService {
       })),
       paymentMethods: paymentMethods.map((row) => ({ code: row.code, name: row.name })),
       taxRate,
-      currency: channel?.currency || 'USD',
+      currency: channel.currency || 'USD',
     };
   }
 
   private async taxRate(): Promise<number> {
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<{ rate: string | number }>(
       `SELECT tr.rate FROM tax_rate tr JOIN tax_category tc ON tc.id = tr.category_id
-       WHERE tc.is_default = true AND tr.enabled = true ORDER BY tr.id ASC LIMIT 1`,
+       WHERE tc.is_default = true AND tr.enabled = true AND tr.channel_id = $1
+       ORDER BY tr.id ASC LIMIT 1`,
+      [channelId],
     );
     return row ? num(row.rate) : 0;
   }
 
   private async variantRows(skus: string[]): Promise<Map<string, VariantRow>> {
     if (skus.length === 0) return new Map();
+    const channelId = await this.channels.activeId();
     const placeholders = skus.map((_, index) => `$${index + 1}`).join(', ');
     const rows = await this.db.query<VariantRow>(
       `SELECT id, sku, name, price_cents, stock_on_hand, enabled, product_id
-       FROM product_variant WHERE sku IN (${placeholders})`,
-      skus,
+       FROM product_variant WHERE sku IN (${placeholders}) AND channel_id = $${skus.length + 1}`,
+      [...skus, channelId],
     );
     return new Map(rows.map((row) => [row.sku, row]));
   }
@@ -476,9 +488,10 @@ export class OrdersService {
 
   private async shippingFor(code: string | undefined) {
     if (!code) return null;
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM shipping_method WHERE code = $1 AND enabled = true',
-      [code],
+      'SELECT * FROM shipping_method WHERE code = $1 AND enabled = true AND channel_id = $2',
+      [code, channelId],
     );
     return row;
   }
@@ -584,9 +597,7 @@ export class OrdersService {
       couponCodes: input.couponCodes,
     });
     const prefix = await this.orderCodePrefix();
-    const channel = await this.db.queryOne<{ currency: string }>(
-      'SELECT currency FROM channel ORDER BY id ASC LIMIT 1',
-    );
+    const activeChannel = await this.channels.active();
     const paymentMethod = input.paymentMethodCode
       ? await this.db.queryOne<{ code: string }>(
           'SELECT code FROM payment_method WHERE code = $1 AND enabled = true',
@@ -596,20 +607,21 @@ export class OrdersService {
 
     const created = await this.db.transaction(async (query) => {
       const inserted = await query(
-        `INSERT INTO shop_order (code, customer_id, state, payment_state, fulfillment_state,
+        `INSERT INTO shop_order (code, customer_id, channel_id, state, payment_state, fulfillment_state,
            subtotal_cents, discount_cents, shipping_cents, tax_cents, total_cents, currency,
            coupon_codes, shipping_method_code, payment_method_code)
-         VALUES ($1, $2, 'Draft', 'Pending', 'Pending', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, 'Draft', 'Pending', 'Pending', $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING id`,
         [
           `TMP-${Date.now()}`,
           customerId,
+          activeChannel.id,
           priced.subtotalCents,
           priced.discountCents,
           priced.shippingCents,
           priced.taxCents,
           priced.totalCents,
-          channel?.currency || 'USD',
+          activeChannel.currency || 'USD',
           (input.couponCodes ?? []).join(',') || null,
           input.shippingMethodCode ?? null,
           paymentMethod?.code ?? null,
@@ -770,7 +782,8 @@ export class OrdersService {
       if (transition.to === 'ArrangingPayment') {
         await query(
           `UPDATE product_variant v SET stock_on_hand = GREATEST(0, v.stock_on_hand - l.quantity)
-           FROM order_line l WHERE l.order_id = $1 AND v.sku = l.sku`,
+           FROM order_line l JOIN shop_order o ON o.id = l.order_id
+           WHERE l.order_id = $1 AND v.sku = l.sku AND v.channel_id = o.channel_id`,
           [id],
         );
       }
@@ -778,7 +791,8 @@ export class OrdersService {
         if (wasPlaced) {
           await query(
             `UPDATE product_variant v SET stock_on_hand = v.stock_on_hand + l.quantity
-             FROM order_line l WHERE l.order_id = $1 AND v.sku = l.sku`,
+             FROM order_line l JOIN shop_order o ON o.id = l.order_id
+             WHERE l.order_id = $1 AND v.sku = l.sku AND v.channel_id = o.channel_id`,
             [id],
           );
         }
@@ -1031,11 +1045,13 @@ export class OrdersService {
   }
 
   async recentActivity(limit = 6) {
+    const channelId = await this.channels.activeId();
     const rows = await this.db.query<Record<string, unknown>>(
       `SELECT e.*, o.code FROM order_event e
        JOIN shop_order o ON o.id = e.order_id
-       ORDER BY e.created_at DESC, e.id DESC LIMIT $1`,
-      [limit],
+       WHERE o.channel_id = $1
+       ORDER BY e.created_at DESC, e.id DESC LIMIT $2`,
+      [channelId, limit],
     );
     return rows.map((row) => ({
       id: num(row.id),

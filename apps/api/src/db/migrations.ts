@@ -213,4 +213,80 @@ ALTER TABLE api_key ADD COLUMN IF NOT EXISTS rate_limit_per_minute integer;
 `,
     downSql: `DROP TABLE IF EXISTS audit_log; DROP TABLE IF EXISTS plugin_config;`,
   },
+  {
+    version: '005',
+    name: 'channels',
+    sql: `
+-- A single default channel keeps every pre-existing row reachable: the
+-- backfills below assign it to all catalogue and sales data.
+ALTER TABLE channel ADD COLUMN IF NOT EXISTS is_default boolean NOT NULL DEFAULT false;
+
+INSERT INTO channel (code, name, currency, default_language, is_default, support_email, description)
+SELECT 'default', 'Default Channel', 'USD', 'en', true, 'hello@arclight.dev', 'Primary storefront channel'
+WHERE NOT EXISTS (SELECT 1 FROM channel);
+
+UPDATE channel SET is_default = true
+WHERE id = (SELECT id FROM channel ORDER BY id ASC LIMIT 1)
+  AND NOT EXISTS (SELECT 1 FROM channel WHERE is_default = true);
+
+ALTER TABLE product ADD COLUMN IF NOT EXISTS channel_id integer REFERENCES channel(id);
+ALTER TABLE product_variant ADD COLUMN IF NOT EXISTS channel_id integer REFERENCES channel(id);
+ALTER TABLE shop_order ADD COLUMN IF NOT EXISTS channel_id integer REFERENCES channel(id);
+ALTER TABLE tax_rate ADD COLUMN IF NOT EXISTS channel_id integer REFERENCES channel(id);
+ALTER TABLE shipping_method ADD COLUMN IF NOT EXISTS channel_id integer REFERENCES channel(id);
+
+UPDATE product SET channel_id = (
+  SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1
+) WHERE channel_id IS NULL;
+
+UPDATE product_variant v SET channel_id = p.channel_id
+FROM product p WHERE v.product_id = p.id AND v.channel_id IS NULL;
+
+UPDATE shop_order SET channel_id = (
+  SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1
+) WHERE channel_id IS NULL;
+
+UPDATE tax_rate SET channel_id = (
+  SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1
+) WHERE channel_id IS NULL;
+
+UPDATE shipping_method SET channel_id = (
+  SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1
+) WHERE channel_id IS NULL;
+
+-- Slugs, SKUs and method codes are unique per channel rather than globally, so
+-- a second storefront can reuse the same identifiers without colliding.
+ALTER TABLE product DROP CONSTRAINT IF EXISTS product_slug_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_product_channel_slug ON product(channel_id, slug);
+
+ALTER TABLE product_variant DROP CONSTRAINT IF EXISTS product_variant_sku_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_variant_channel_sku ON product_variant(channel_id, sku);
+
+ALTER TABLE shipping_method DROP CONSTRAINT IF EXISTS shipping_method_code_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_shipping_channel_code
+  ON shipping_method(channel_id, lower(code));
+
+CREATE INDEX IF NOT EXISTS idx_product_channel ON product(channel_id);
+CREATE INDEX IF NOT EXISTS idx_variant_channel ON product_variant(channel_id);
+CREATE INDEX IF NOT EXISTS idx_order_channel_placed ON shop_order(channel_id, placed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tax_rate_channel ON tax_rate(channel_id);
+CREATE INDEX IF NOT EXISTS idx_shipping_channel ON shipping_method(channel_id);
+`,
+    downSql: `
+DROP INDEX IF EXISTS idx_shipping_channel;
+DROP INDEX IF EXISTS idx_tax_rate_channel;
+DROP INDEX IF EXISTS idx_order_channel_placed;
+DROP INDEX IF EXISTS idx_variant_channel;
+DROP INDEX IF EXISTS idx_product_channel;
+DROP INDEX IF EXISTS idx_shipping_channel_code;
+DROP INDEX IF EXISTS idx_variant_channel_sku;
+DROP INDEX IF EXISTS idx_product_channel_slug;
+ALTER TABLE shipping_method DROP COLUMN IF EXISTS channel_id;
+ALTER TABLE tax_rate DROP COLUMN IF EXISTS channel_id;
+ALTER TABLE shop_order DROP COLUMN IF EXISTS channel_id;
+ALTER TABLE product_variant DROP COLUMN IF EXISTS channel_id;
+ALTER TABLE product DROP COLUMN IF EXISTS channel_id;
+ALTER TABLE channel DROP COLUMN IF EXISTS is_default;
+`,
+  },
 ];

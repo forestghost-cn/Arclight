@@ -50,7 +50,11 @@ const messages: Record<string, string> = {
 
   // Channels tab
   'Channel updated': '渠道已更新',
+  'Channel created': '渠道已创建',
+  'Channel deleted': '渠道已删除',
   'Could not update channel': '无法更新渠道',
+  'Could not save channel': '无法保存渠道',
+  'Could not delete channel': '无法删除渠道',
   'No description': '暂无描述',
   'Currency': '货币',
   'Language': '语言',
@@ -59,6 +63,18 @@ const messages: Record<string, string> = {
   'Prices include tax': '价格含税',
   'Tax added at checkout': '结账时另加税费',
   'Edit channel': '编辑渠道',
+  'New channel': '新建渠道',
+  'Create channel': '创建渠道',
+  'Delete channel': '删除渠道',
+  'Default': '默认',
+  'Code': '代码',
+  'Used in API requests and cannot be changed later.': '用于 API 请求，创建后不可修改。',
+  'Each channel keeps its own catalogue, orders, prices, tax rates and shipping methods.':
+    '每个渠道拥有独立的商品目录、订单、价格、税率与配送方式。',
+  'A channel has its own catalogue, orders and pricing configuration.':
+    '新渠道将拥有独立的商品目录、订单与价格配置。',
+  'A channel can only be deleted when it no longer owns products, orders, tax rates or shipping methods.':
+    '仅当渠道不再包含商品、订单、税率或配送方式时才能删除。',
   'Channel {code}': '渠道 {code}',
   'Save changes': '保存更改',
   'Name': '名称',

@@ -535,7 +535,9 @@ export interface Channel {
   taxIncluded: boolean;
   supportEmail: string | null;
   description: string | null;
+  isDefault: boolean;
   productCount: number;
+  orderCount: number;
   createdAt: string;
 }
 

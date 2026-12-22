@@ -7,6 +7,7 @@ import {
 import { IsBoolean } from 'class-validator';
 import { DbService } from '../db/db.service';
 import { QueueService } from '../infra/queue.service';
+import { ChannelsService } from '../channels/channels.service';
 import { iso, num } from '../common/http';
 import type { AuthUser } from '../common/decorators';
 import { PLUGIN_MANIFESTS, type PluginConfigField, type PluginManifest } from './manifests';
@@ -28,6 +29,7 @@ export class PluginsService implements OnModuleInit {
   constructor(
     private readonly db: DbService,
     private readonly queue: QueueService,
+    private readonly channels: ChannelsService,
   ) {}
 
   onModuleInit(): void {
@@ -39,7 +41,11 @@ export class PluginsService implements OnModuleInit {
     });
     // Exports run on the queue so a large order table never blocks a request.
     this.queue.registerHandler(CSV_EXPORT_JOB_TYPE, async (payload) => {
-      const { csv, rowCount } = await this.buildOrdersCsv();
+      // Queue workers run outside a request, so the channel travels in the job.
+      const channel = payload.channelId
+        ? { id: num(payload.channelId) }
+        : await this.channels.defaultChannel();
+      const { csv, rowCount } = await this.buildOrdersCsv(channel.id);
       const name = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
       await this.db.query(
         `INSERT INTO export_file (name, content, row_count, created_by)
@@ -313,7 +319,10 @@ export class PluginsService implements OnModuleInit {
     if (!(await this.isEnabled('csv-export'))) {
       throw new BadRequestException('The CSV export plugin is not enabled');
     }
-    const job = await this.queue.enqueue(CSV_EXPORT_JOB_TYPE, { createdBy: user.email });
+    const job = await this.queue.enqueue(CSV_EXPORT_JOB_TYPE, {
+      createdBy: user.email,
+      channelId: await this.channels.activeId(),
+    });
     return job;
   }
 
@@ -360,11 +369,11 @@ export class PluginsService implements OnModuleInit {
     if (!(await this.isEnabled('csv-export'))) {
       throw new BadRequestException('The CSV export plugin is not enabled');
     }
-    const { csv } = await this.buildOrdersCsv();
+    const { csv } = await this.buildOrdersCsv(await this.channels.activeId());
     return csv;
   }
 
-  private async buildOrdersCsv(): Promise<{ csv: string; rowCount: number }> {
+  private async buildOrdersCsv(channelId: number): Promise<{ csv: string; rowCount: number }> {
     const config = await this.configValues('csv-export');
     const includeEmail = config.includeCustomerEmail !== 'false';
     const rows = await this.db.query<Record<string, unknown>>(
@@ -373,7 +382,9 @@ export class PluginsService implements OnModuleInit {
               o.currency, o.placed_at, c.email, c.first_name, c.last_name
        FROM shop_order o
        LEFT JOIN customer c ON c.id = o.customer_id
+       WHERE o.channel_id = $1
        ORDER BY o.placed_at DESC NULLS LAST, o.id DESC`,
+      [channelId],
     );
     const header = [
       'code',

@@ -9,7 +9,6 @@ import {
   Post,
 } from '@nestjs/common';
 import {
-  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -63,33 +62,6 @@ class UpdateAdminDto {
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
   password?: string;
-}
-
-class UpdateChannelDto {
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  name?: string;
-
-  @IsOptional()
-  @IsString()
-  currency?: string;
-
-  @IsOptional()
-  @IsString()
-  defaultLanguage?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  taxIncluded?: boolean;
-
-  @IsOptional()
-  @IsString()
-  supportEmail?: string;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
 }
 
 class UpdateGlobalSettingsDto {
@@ -165,17 +137,6 @@ export class SettingsController {
   @Get('roles')
   roles() {
     return this.settings.roles();
-  }
-
-  @Get('channels')
-  listChannels() {
-    return this.settings.listChannels();
-  }
-
-  @Patch('channels/:id')
-  @Roles('admin')
-  updateChannel(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateChannelDto) {
-    return this.settings.updateChannel(id, dto);
   }
 
   @Get('system/status')

@@ -322,6 +322,11 @@ export async function seedDemoData(db: DbService): Promise<void> {
     ['eu-store', 'Europe Store', 'EUR', 'en', true, 'eu@arclight.dev', 'European storefront with tax inclusive pricing'],
   );
 
+  const seedChannel = await db.queryOne<{ id: number }>(
+    'SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1',
+  );
+  const channelId = seedChannel ? Number(seedChannel.id) : null;
+
   const collectionIds = new Map<string, number>();
   for (const collection of COLLECTIONS) {
     const row = await db.queryOne<{ id: number }>(
@@ -349,8 +354,8 @@ export async function seedDemoData(db: DbService): Promise<void> {
   for (const product of PRODUCTS) {
     const createdAt = new Date(now - int(random, 10, 180) * 86400000).toISOString();
     const row = await db.queryOne<{ id: number }>(
-      `INSERT INTO product (name, slug, description, enabled, featured_asset, collection_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
+      `INSERT INTO product (name, slug, description, enabled, featured_asset, collection_id, channel_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id`,
       [
         product.name,
         product.slug,
@@ -358,6 +363,7 @@ export async function seedDemoData(db: DbService): Promise<void> {
         product.enabled !== false,
         `https://picsum.photos/seed/${product.slug}/480/480`,
         collectionIds.get(product.collection),
+        channelId,
         createdAt,
       ],
     );
@@ -370,10 +376,11 @@ export async function seedDemoData(db: DbService): Promise<void> {
       .slice(0, 9);
     for (const [index, variantName] of product.variants.entries()) {
       const variantRow = await db.queryOne<{ id: number }>(
-        `INSERT INTO product_variant (product_id, sku, name, price_cents, stock_on_hand, enabled)
-         VALUES ($1, $2, $3, $4, $5, true) RETURNING id`,
+        `INSERT INTO product_variant (product_id, channel_id, sku, name, price_cents, stock_on_hand, enabled)
+         VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id`,
         [
           productId,
+          channelId,
           `${baseSku}-${String(index + 1).padStart(2, '0')}`,
           variantName,
           product.price + index * 500,
@@ -480,12 +487,13 @@ export async function seedDemoData(db: DbService): Promise<void> {
     const code = `VND-${orderNumber}`;
 
     const orderRow = await db.queryOne<{ id: number }>(
-      `INSERT INTO shop_order (code, customer_id, state, payment_state, fulfillment_state,
+      `INSERT INTO shop_order (code, customer_id, channel_id, state, payment_state, fulfillment_state,
         subtotal_cents, shipping_cents, tax_cents, total_cents, currency, placed_at, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'USD', $10, $10) RETURNING id`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'USD', $11, $11) RETURNING id`,
       [
         code,
         customerId,
+        channelId,
         status.state,
         status.payment,
         status.fulfillment,
@@ -557,6 +565,11 @@ async function insertFacet(
 
 /** Reference data that is safe to add to an existing demo database. */
 export async function seedReferenceData(db: DbService): Promise<void> {
+  const seedChannel = await db.queryOne<{ id: number }>(
+    'SELECT id FROM channel ORDER BY is_default DESC, id ASC LIMIT 1',
+  );
+  const channelId = seedChannel ? Number(seedChannel.id) : null;
+
   const facets = await db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM facet');
   if (Number(facets?.count ?? 0) === 0) {
     await insertFacet(db, 'Brand', 'brand', 'House brands carried in this channel', [
@@ -847,9 +860,9 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     ];
     for (const row of rows) {
       await db.query(
-        `INSERT INTO shipping_method (code, name, description, calculator, rate_cents, min_order_cents, estimated_delivery, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (code) DO NOTHING`,
-        row,
+        `INSERT INTO shipping_method (code, name, description, calculator, rate_cents, min_order_cents, estimated_delivery, enabled, channel_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+        [...row, channelId],
       );
     }
   }
@@ -961,9 +974,9 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     ];
     for (const [name, category, zone, rate, enabled] of rates) {
       await db.query(
-        `INSERT INTO tax_rate (name, category_id, zone, rate, enabled)
-         SELECT $1, c.id, $3, $4, $5 FROM tax_category c WHERE c.name = $2`,
-        [name, category, zone, rate, enabled],
+        `INSERT INTO tax_rate (name, category_id, zone, rate, enabled, channel_id)
+         SELECT $1, c.id, $3, $4, $5, $6 FROM tax_category c WHERE c.name = $2`,
+        [name, category, zone, rate, enabled, channelId],
       );
     }
   }

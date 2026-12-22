@@ -6,10 +6,10 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Icon, type IconName } from './icons';
 import { Avatar, IconButton } from './ui';
 import { useAuth } from '@/lib/auth';
-import { api } from '@/lib/api';
+import { api, getActiveChannel, setActiveChannel } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
-import type { PluginNavigation } from '@/lib/types';
+import type { Channel, PluginNavigation } from '@/lib/types';
 
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
@@ -341,9 +341,112 @@ export function LanguageSwitcher() {
   );
 }
 
+export function ChannelSwitcher() {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setSelected(getActiveChannel());
+    api<{ items: Channel[] }>('/channels')
+      .then((result) => setChannels(result.items))
+      .catch(() => setChannels([]));
+  }, [user]);
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, []);
+
+  const active =
+    channels.find((channel) => channel.code === selected) ??
+    channels.find((channel) => channel.isDefault) ??
+    channels[0] ??
+    null;
+
+  function choose(channel: Channel) {
+    setActiveChannel(channel.code);
+    setOpen(false);
+    // Reload so every page refetches its data under the new channel scope.
+    window.location.reload();
+  }
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-elevated px-2.5 py-2 text-left transition hover:border-brand-200 hover:bg-brand-50/40"
+      >
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-brand-600/10 text-brand-700">
+          <Icon name="globe" size={14} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[12px] font-medium leading-4 text-ink">
+            {active?.name ?? t('Default Channel')}
+          </span>
+          <span className="block truncate text-[10.5px] leading-4 text-muted">
+            {active ? `${active.currency} · ${active.defaultLanguage.toUpperCase()}` : '—'}
+          </span>
+        </span>
+        <Icon name="chevronDown" size={13} className="shrink-0 text-faint" />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 animate-slide-up overflow-hidden rounded-xl border border-line bg-white py-1 shadow-pop"
+        >
+          {channels.map((channel) => (
+            <button
+              key={channel.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active?.id === channel.id}
+              onClick={() => choose(channel)}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12.5px] transition hover:bg-canvas',
+                active?.id === channel.id ? 'font-medium text-ink' : 'text-ink-soft',
+              )}
+            >
+              <span className="min-w-0">
+                <span className="block truncate">{channel.name}</span>
+                <span className="block text-[10.5px] text-faint">
+                  {channel.code} · {channel.currency}
+                </span>
+              </span>
+              {active?.id === channel.id ? <Icon name="check" size={13} className="text-brand-600" /> : null}
+            </button>
+          ))}
+          {channels.length === 0 ? (
+            <p className="px-3 py-2 text-[12px] text-muted">{t('No channels yet')}</p>
+          ) : null}
+          <div className="my-1 h-px bg-line" />
+          <Link
+            href="/settings/?tab=channels"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 px-3 py-2 text-[12px] text-muted hover:bg-canvas hover:text-ink"
+          >
+            <Icon name="settings" size={14} />
+            {t('Manage channels')}
+          </Link>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const pathname = normalizePath(usePathname());
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -408,21 +511,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="px-3 pt-3">
-        <Link
-          href="/settings/?tab=channels"
-          className="flex items-center gap-2.5 rounded-lg border border-line bg-elevated px-2.5 py-2 transition hover:border-brand-200 hover:bg-brand-50/40"
-        >
-          <span className="flex size-7 items-center justify-center rounded-md bg-brand-600/10 text-brand-700">
-            <Icon name="globe" size={14} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12px] font-medium leading-4 text-ink">{t('Default Channel')}</span>
-            <span className="block text-[10.5px] leading-4 text-muted">
-              {locale === 'zh' ? 'USD · 中文' : 'USD · English'}
-            </span>
-          </span>
-          <Icon name="chevronDown" size={13} className="text-faint" />
-        </Link>
+        <ChannelSwitcher />
       </div>
 
       <Suspense fallback={<div className="flex-1" />}>

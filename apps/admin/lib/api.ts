@@ -4,6 +4,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 
+export const CHANNEL_STORAGE_KEY = 'arclight.channel';
+
+/**
+ * The channel chosen in the workspace switcher. An empty value means "use the
+ * server default", which keeps single-channel installs unchanged.
+ */
+export function getActiveChannel(): string | null {
+  if (typeof window === 'undefined') return null;
+  const value = window.localStorage.getItem(CHANNEL_STORAGE_KEY);
+  return value && value.trim() ? value.trim() : null;
+}
+
+export function setActiveChannel(code: string | null): void {
+  if (typeof window === 'undefined') return;
+  if (code) window.localStorage.setItem(CHANNEL_STORAGE_KEY, code);
+  else window.localStorage.removeItem(CHANNEL_STORAGE_KEY);
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -14,11 +32,13 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const channel = getActiveChannel();
   const response = await fetch(`${BASE}/api${path}`, {
     ...init,
     credentials: 'include',
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(channel ? { 'x-channel-code': channel } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -59,6 +79,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       : typeof raw === 'string'
         ? raw
         : 'Something went wrong. Please try again.';
+    // A channel can be deleted from another session; dropping the stale choice
+    // and reloading returns the workspace to the default channel.
+    if (response.status === 400 && message.startsWith('Unknown channel') && typeof window !== 'undefined') {
+      setActiveChannel(null);
+      window.location.reload();
+    }
     throw new ApiError(message, response.status);
   }
 

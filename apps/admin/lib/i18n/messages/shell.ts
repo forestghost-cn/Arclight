@@ -29,6 +29,8 @@ const messages: Record<string, string> = {
   Arclight: 'Arclight',
   'Commerce operations': '电商运营',
   'Default Channel': '默认渠道',
+  'Manage channels': '管理渠道',
+  'No channels yet': '暂无渠道',
   'USD · English': 'USD · 中文',
   'All systems operational': '系统运行正常',
   'Loading workspace…': '正在加载工作区…',

@@ -7,6 +7,7 @@ import {
 import { DbService, type QueryExecutor } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
 import { QueueService } from '../infra/queue.service';
+import { ChannelsService } from '../channels/channels.service';
 import { escapeLike, iso, num, pagination, slugify, searchTerm } from '../common/http';
 import {
   CreateCollectionDto,
@@ -32,6 +33,7 @@ export class CatalogService {
     private readonly db: DbService,
     private readonly cache: CacheService,
     private readonly queue: QueueService,
+    private readonly channels: ChannelsService,
   ) {}
 
   private async invalidate(): Promise<void> {
@@ -66,13 +68,14 @@ export class CatalogService {
 
   async listProducts(raw: Record<string, unknown>) {
     const { page, pageSize, offset } = pagination(raw);
+    const channelId = await this.channels.activeId();
     const search = searchTerm(raw.search);
     const collectionId = raw.collectionId ? Number(raw.collectionId) : null;
     const enabled =
       raw.enabled === 'true' ? true : raw.enabled === 'false' ? false : null;
     const sort = SORT_OPTIONS[String(raw.sort ?? 'newest')] ? String(raw.sort ?? 'newest') : 'newest';
 
-    const key = `va:catalog:products:${await this.cache.version('catalog')}:${JSON.stringify({
+    const key = `va:catalog:products:${await this.cache.version('catalog')}:${channelId}:${JSON.stringify({
       search,
       collectionId,
       enabled,
@@ -85,6 +88,8 @@ export class CatalogService {
 
     const where: string[] = [];
     const args: unknown[] = [];
+    args.push(channelId);
+    where.push(`p.channel_id = $${args.length}`);
     if (search) {
       args.push(`%${escapeLike(search)}%`);
       where.push(
@@ -178,10 +183,12 @@ export class CatalogService {
   }
 
   async getProduct(id: number) {
+    const channelId = await this.channels.activeId();
     const row = await this.db.queryOne<Record<string, unknown>>(
       `SELECT p.*, c.name AS collection_name FROM product p
-       LEFT JOIN collection c ON c.id = p.collection_id WHERE p.id = $1`,
-      [id],
+       LEFT JOIN collection c ON c.id = p.collection_id
+       WHERE p.id = $1 AND p.channel_id = $2`,
+      [id, channelId],
     );
     if (!row) throw new NotFoundException('Product not found');
     const variants = await this.db.query<Record<string, unknown>>(
@@ -246,9 +253,13 @@ export class CatalogService {
   }
 
   async createProduct(dto: CreateProductDto) {
+    const channelId = await this.channels.activeId();
     const slug = slugify(dto.slug || dto.name);
     if (!slug) throw new BadRequestException('Product name must contain letters or numbers');
-    const existing = await this.db.queryOne('SELECT id FROM product WHERE slug = $1', [slug]);
+    const existing = await this.db.queryOne(
+      'SELECT id FROM product WHERE slug = $1 AND channel_id = $2',
+      [slug, channelId],
+    );
     if (existing) throw new ConflictException(`The slug "${slug}" is already in use`);
 
     let productId: number;
@@ -256,8 +267,8 @@ export class CatalogService {
     try {
       productId = await this.db.transaction(async (query) => {
         const row = await query(
-          `INSERT INTO product (name, slug, description, enabled, featured_asset, collection_id)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+          `INSERT INTO product (name, slug, description, enabled, featured_asset, collection_id, channel_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
           [
             dto.name,
             slug,
@@ -265,6 +276,7 @@ export class CatalogService {
             dto.enabled ?? true,
             dto.featuredAsset ?? null,
             collectionIds[0] ?? null,
+            channelId,
           ],
         );
         const id = num(row[0]?.id);
@@ -277,10 +289,11 @@ export class CatalogService {
         }
         for (const variant of dto.variants) {
           await query(
-            `INSERT INTO product_variant (product_id, sku, name, price_cents, stock_on_hand, enabled)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
+            `INSERT INTO product_variant (product_id, channel_id, sku, name, price_cents, stock_on_hand, enabled)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
               id,
+              channelId,
               variant.sku.trim().toUpperCase(),
               variant.name,
               variant.priceCents,
@@ -310,9 +323,10 @@ export class CatalogService {
   }
 
   async updateProduct(id: number, dto: UpdateProductDto) {
+    const channelId = await this.channels.activeId();
     const existing = await this.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM product WHERE id = $1',
-      [id],
+      'SELECT * FROM product WHERE id = $1 AND channel_id = $2',
+      [id, channelId],
     );
     if (!existing) throw new NotFoundException('Product not found');
 
@@ -327,8 +341,8 @@ export class CatalogService {
     if (dto.slug !== undefined) {
       const slug = slugify(dto.slug);
       const duplicate = await this.db.queryOne(
-        'SELECT id FROM product WHERE slug = $1 AND id <> $2',
-        [slug, id],
+        'SELECT id FROM product WHERE slug = $1 AND channel_id = $2 AND id <> $3',
+        [slug, channelId, id],
       );
       if (duplicate) throw new ConflictException(`The slug "${slug}" is already in use`);
       assign('slug', slug);
@@ -388,10 +402,11 @@ export class CatalogService {
         } else {
           try {
             await this.db.query(
-              `INSERT INTO product_variant (product_id, sku, name, price_cents, stock_on_hand, enabled)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
+              `INSERT INTO product_variant (product_id, channel_id, sku, name, price_cents, stock_on_hand, enabled)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
               [
                 id,
+                channelId,
                 variant.sku.trim().toUpperCase(),
                 variant.name,
                 variant.priceCents,
@@ -432,7 +447,11 @@ export class CatalogService {
   }
 
   async deleteProduct(id: number) {
-    const rows = await this.db.query('DELETE FROM product WHERE id = $1 RETURNING id', [id]);
+    const channelId = await this.channels.activeId();
+    const rows = await this.db.query(
+      'DELETE FROM product WHERE id = $1 AND channel_id = $2 RETURNING id',
+      [id, channelId],
+    );
     if (rows.length === 0) throw new NotFoundException('Product not found');
     await this.invalidate();
     return { ok: true };
@@ -440,9 +459,10 @@ export class CatalogService {
 
   async bulkUpdate(ids: number[], enabled: boolean) {
     if (ids.length === 0) return { updated: 0 };
+    const channelId = await this.channels.activeId();
     await this.db.query(
-      'UPDATE product SET enabled = $1, updated_at = now() WHERE id = ANY($2)',
-      [enabled, ids],
+      'UPDATE product SET enabled = $1, updated_at = now() WHERE id = ANY($2) AND channel_id = $3',
+      [enabled, ids, channelId],
     );
     await this.invalidate();
     return { updated: ids.length };
@@ -450,12 +470,14 @@ export class CatalogService {
 
   async bulkDelete(ids: number[]) {
     if (ids.length === 0) return { deleted: 0 };
-    await this.db.query('DELETE FROM product WHERE id = ANY($1)', [ids]);
+    const channelId = await this.channels.activeId();
+    await this.db.query('DELETE FROM product WHERE id = ANY($1) AND channel_id = $2', [ids, channelId]);
     await this.invalidate();
     return { deleted: ids.length };
   }
 
   async listCollections() {
+    const channelId = await this.channels.activeId();
     // Walk the tree so parents always precede their children in the flat list.
     const rows = await this.db.query<Record<string, unknown>>(
       `WITH RECURSIVE tree AS (
@@ -469,12 +491,13 @@ export class CatalogService {
        )
        SELECT t.*, (
          SELECT COUNT(DISTINCT p.id)::int FROM product p
-         WHERE p.collection_id = t.id OR EXISTS (
+         WHERE p.channel_id = $1 AND (p.collection_id = t.id OR EXISTS (
            SELECT 1 FROM product_collection pc
            WHERE pc.product_id = p.id AND pc.collection_id = t.id
-         )
+         ))
        ) AS product_count
        FROM tree t ORDER BY t.path ASC`,
+      [channelId],
     );
     return {
       items: rows.map((row) => ({

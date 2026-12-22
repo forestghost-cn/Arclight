@@ -19,6 +19,7 @@ import {
 } from 'class-validator';
 import { DbService } from '../db/db.service';
 import { RedisService } from '../infra/redis.service';
+import { ChannelsService } from '../channels/channels.service';
 import { iso, num } from '../common/http';
 import { PERMISSION_IDS, PERMISSIONS, ROLE_PERMISSIONS, permissionsForRole } from '../auth/permissions';
 import type { AuthUser } from '../common/decorators';
@@ -59,6 +60,7 @@ export class ApiKeysService {
   constructor(
     private readonly db: DbService,
     private readonly redis: RedisService,
+    private readonly channels: ChannelsService,
   ) {}
 
   private map(row: Record<string, unknown>) {
@@ -167,7 +169,10 @@ export class ApiKeysService {
     const id = num(row.id);
     const limit = row.rate_limit_per_minute ? num(row.rate_limit_per_minute) : null;
     if (limit) {
-      const used = await this.redis.incr(`va:ratelimit:api-key:${id}`, 60);
+      // Rate limits are per key and per channel, so one busy storefront cannot
+      // exhaust the quota of another.
+      const channel = await this.channels.active();
+      const used = await this.redis.incr(`va:ratelimit:api-key:${id}:${channel.code}`, 60);
       if (used > limit) {
         throw new HttpException('API key rate limit exceeded', HttpStatus.TOO_MANY_REQUESTS);
       }

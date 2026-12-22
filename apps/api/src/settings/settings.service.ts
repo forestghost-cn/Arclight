@@ -134,60 +134,6 @@ export class SettingsService {
     return { ok: true };
   }
 
-  async listChannels() {
-    const rows = await this.db.query<Record<string, unknown>>(
-      `SELECT c.*, (SELECT COUNT(*)::int FROM product) AS product_count
-       FROM channel c ORDER BY c.id ASC`,
-    );
-    return {
-      items: rows.map((row) => ({
-        id: num(row.id),
-        code: row.code,
-        name: row.name,
-        currency: row.currency,
-        defaultLanguage: row.default_language,
-        taxIncluded: row.tax_included,
-        supportEmail: row.support_email,
-        description: row.description,
-        productCount: num(row.product_count),
-        createdAt: iso(row.created_at),
-      })),
-    };
-  }
-
-  async updateChannel(
-    id: number,
-    dto: {
-      name?: string;
-      currency?: string;
-      defaultLanguage?: string;
-      taxIncluded?: boolean;
-      supportEmail?: string;
-      description?: string;
-    },
-  ) {
-    const existing = await this.db.queryOne('SELECT id FROM channel WHERE id = $1', [id]);
-    if (!existing) throw new NotFoundException('Channel not found');
-    const sets: string[] = [];
-    const args: unknown[] = [];
-    const assign = (column: string, value: unknown) => {
-      args.push(value);
-      sets.push(`${column} = $${args.length}`);
-    };
-    if (dto.name !== undefined) assign('name', dto.name);
-    if (dto.currency !== undefined) assign('currency', dto.currency.toUpperCase());
-    if (dto.defaultLanguage !== undefined) assign('default_language', dto.defaultLanguage);
-    if (dto.taxIncluded !== undefined) assign('tax_included', dto.taxIncluded);
-    if (dto.supportEmail !== undefined) assign('support_email', dto.supportEmail);
-    if (dto.description !== undefined) assign('description', dto.description);
-    if (sets.length > 0) {
-      args.push(id);
-      await this.db.query(`UPDATE channel SET ${sets.join(', ')} WHERE id = $${args.length}`, args);
-    }
-    const channels = await this.listChannels();
-    return channels.items.find((channel) => channel.id === id);
-  }
-
   async systemStatus() {
     const [products, customers, orders, users, queue, failedJobs, migrations] = await Promise.all([
       this.db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM product'),

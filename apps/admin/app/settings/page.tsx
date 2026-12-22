@@ -344,44 +344,114 @@ function ChannelsTab() {
   const { t } = useI18n();
   const { data, loading, error, refetch } = useApi<{ items: Channel[] }>('/channels');
   const [editing, setEditing] = useState<Channel | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<Channel | null>(null);
+  const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState('USD');
+  const [defaultLanguage, setDefaultLanguage] = useState('en');
   const [supportEmail, setSupportEmail] = useState('');
   const [taxIncluded, setTaxIncluded] = useState(false);
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
 
-  function openEdit(channel: Channel) {
-    setEditing(channel);
+  function fill(channel: Channel) {
+    setCode(channel.code);
     setName(channel.name);
     setCurrency(channel.currency);
+    setDefaultLanguage(channel.defaultLanguage);
     setSupportEmail(channel.supportEmail ?? '');
     setTaxIncluded(channel.taxIncluded);
     setDescription(channel.description ?? '');
   }
 
+  function openCreate() {
+    setEditing(null);
+    setCode('');
+    setName('');
+    setCurrency('USD');
+    setDefaultLanguage('en');
+    setSupportEmail('');
+    setTaxIncluded(false);
+    setDescription('');
+    setCreating(true);
+  }
+
+  function openEdit(channel: Channel) {
+    fill(channel);
+    setEditing(channel);
+  }
+
   async function save() {
-    if (!editing) return;
     setBusy(true);
     try {
-      await api(`/channels/${editing.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name, currency, supportEmail, taxIncluded, description }),
-      });
-      toast(t('Channel updated'), 'success', name);
-      setEditing(null);
+      if (editing) {
+        await api(`/channels/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name,
+            currency,
+            defaultLanguage,
+            supportEmail,
+            taxIncluded,
+            description,
+          }),
+        });
+        toast(t('Channel updated'), 'success', name);
+        setEditing(null);
+      } else {
+        await api('/channels', {
+          method: 'POST',
+          body: JSON.stringify({
+            code,
+            name,
+            currency,
+            defaultLanguage,
+            supportEmail,
+            taxIncluded,
+            description,
+          }),
+        });
+        toast(t('Channel created'), 'success', name);
+        setCreating(false);
+      }
       refetch();
     } catch (cause) {
-      toast(t('Could not update channel'), 'error', (cause as Error).message);
+      toast(t('Could not save channel'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api(`/channels/${deleting.id}`, { method: 'DELETE' });
+      toast(t('Channel deleted'), 'success', deleting.name);
+      setDeleting(null);
+      refetch();
+    } catch (cause) {
+      toast(t('Could not delete channel'), 'error', (cause as Error).message);
     } finally {
       setBusy(false);
     }
   }
 
   const items = data?.items ?? [];
+  const modalOpen = creating || Boolean(editing);
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[12.5px] text-muted">
+          {t('Each channel keeps its own catalogue, orders, prices, tax rates and shipping methods.')}
+        </p>
+        <Button variant="primary" icon="plus" onClick={openCreate}>
+          {t('New channel')}
+        </Button>
+      </div>
+
       {error ? (
         <Card>
           <ErrorState message={error} onRetry={refetch} />
@@ -401,13 +471,27 @@ function ChannelsTab() {
                     <Icon name="globe" size={18} />
                   </span>
                   <div>
-                    <h3 className="text-[14px] font-semibold text-ink">{channel.name}</h3>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-[14px] font-semibold text-ink">{channel.name}</h3>
+                      {channel.isDefault ? <Badge tone="green">{t('Default')}</Badge> : null}
+                    </div>
                     <p className="font-mono text-[11px] text-faint">{channel.code}</p>
                   </div>
                 </div>
-                <Button size="sm" variant="secondary" icon="edit" onClick={() => openEdit(channel)}>
-                  {t('Edit')}
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button size="sm" variant="secondary" icon="edit" onClick={() => openEdit(channel)}>
+                    {t('Edit')}
+                  </Button>
+                  {!channel.isDefault ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="trash"
+                      onClick={() => setDeleting(channel)}
+                      aria-label={t('Delete channel')}
+                    />
+                  ) : null}
+                </div>
               </div>
               <p className="mt-3 text-[12px] leading-5 text-muted">{channel.description || t('No description')}</p>
               <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-3 text-[12px]">
@@ -429,6 +513,14 @@ function ChannelsTab() {
                     {channel.taxIncluded ? t('Prices include tax') : t('Tax added at checkout')}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-[10.5px] text-faint">{t('Products')}</dt>
+                  <dd className="mt-0.5 font-medium text-ink-soft">{channel.productCount}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10.5px] text-faint">{t('Orders')}</dt>
+                  <dd className="mt-0.5 font-medium text-ink-soft">{channel.orderCount}</dd>
+                </div>
               </dl>
             </Card>
           ))}
@@ -436,22 +528,40 @@ function ChannelsTab() {
       )}
 
       <Modal
-        open={Boolean(editing)}
-        onClose={() => setEditing(null)}
-        title={t('Edit channel')}
-        description={editing ? t('Channel {code}', { code: editing.code }) : undefined}
+        open={modalOpen}
+        onClose={() => {
+          setCreating(false);
+          setEditing(null);
+        }}
+        title={editing ? t('Edit channel') : t('New channel')}
+        description={
+          editing
+            ? t('Channel {code}', { code: editing.code })
+            : t('A channel has its own catalogue, orders and pricing configuration.')
+        }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setEditing(null)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setCreating(false);
+                setEditing(null);
+              }}
+            >
               {t('Cancel')}
             </Button>
             <Button variant="primary" loading={busy} onClick={save}>
-              {t('Save changes')}
+              {editing ? t('Save changes') : t('Create channel')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
+          {!editing ? (
+            <Field label={t('Code')} hint={t('Used in API requests and cannot be changed later.')}>
+              <Input value={code} onChange={(event) => setCode(event.target.value)} placeholder="eu-store" />
+            </Field>
+          ) : null}
           <Field label={t('Name')}>
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
@@ -463,10 +573,18 @@ function ChannelsTab() {
                 <option value="GBP">GBP</option>
               </Select>
             </Field>
-            <Field label={t('Support email')}>
-              <Input value={supportEmail} onChange={(event) => setSupportEmail(event.target.value)} />
+            <Field label={t('Language')}>
+              <Select value={defaultLanguage} onChange={(event) => setDefaultLanguage(event.target.value)}>
+                <option value="en">English</option>
+                <option value="zh">中文</option>
+                <option value="de">Deutsch</option>
+                <option value="fr">Français</option>
+              </Select>
             </Field>
           </div>
+          <Field label={t('Support email')}>
+            <Input value={supportEmail} onChange={(event) => setSupportEmail(event.target.value)} />
+          </Field>
           <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5">
             <div>
               <p className="text-[12.5px] font-medium text-ink-soft">{t('Tax inclusive pricing')}</p>
@@ -478,6 +596,29 @@ function ChannelsTab() {
             <Textarea value={description} onChange={(event) => setDescription(event.target.value)} />
           </Field>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        title={t('Delete channel')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              {t('Cancel')}
+            </Button>
+            <Button variant="danger" loading={busy} onClick={remove}>
+              {t('Delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ink-soft">
+          {t('Remove')} <span className="font-medium text-ink">{deleting?.name}</span>?
+        </p>
+        <p className="mt-2 text-[12px] text-muted">
+          {t('A channel can only be deleted when it no longer owns products, orders, tax rates or shipping methods.')}
+        </p>
       </Modal>
     </div>
   );
