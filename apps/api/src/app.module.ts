@@ -18,6 +18,7 @@ import { CnPaymentsModule } from './cn-payments/cn-payments.module';
 import { PluginsModule } from './plugins/plugins.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
 import { JwtAuthGuard, RolesGuard } from './auth/auth.guard';
 import { AppController } from './app.controller';
 
@@ -41,6 +42,7 @@ import { AppController } from './app.controller';
     PluginsModule,
     NotificationsModule,
     ApiKeysModule,
+    WebhooksModule,
   ],
   controllers: [AppController],
   providers: [

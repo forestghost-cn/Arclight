@@ -42,6 +42,9 @@ export interface ApiKey {
   name: string;
   keyPrefix: string;
   role: 'admin' | 'viewer';
+  permissions: string[];
+  expiresAt: string | null;
+  rateLimitPerMinute: number | null;
   enabled: boolean;
   createdBy: string | null;
   lastUsedAt: string | null;
@@ -168,10 +171,14 @@ export interface OrderListItem {
   paymentState: string;
   fulfillmentState: string;
   subtotalCents: number;
+  discountCents: number;
   shippingCents: number;
   taxCents: number;
   totalCents: number;
   currency: string;
+  couponCodes?: string[];
+  shippingMethodCode?: string | null;
+  paymentMethodCode?: string | null;
   placedAt: string | null;
   createdAt: string;
   customerId: number | null;
@@ -186,7 +193,40 @@ export interface OrderLine {
   name: string;
   unitPriceCents: number;
   quantity: number;
+  discountCents: number;
+  fulfilledQuantity: number;
+  refundedQuantity: number;
   totalCents: number;
+}
+
+export interface OrderFulfillment {
+  id: number;
+  code: string;
+  state: string;
+  carrier: string | null;
+  trackingNumber: string | null;
+  createdBy: string | null;
+  createdAt: string | null;
+  lines: Array<{ orderLineId: number; sku: string; name: string; quantity: number }>;
+}
+
+export interface OrderRefund {
+  id: number;
+  amountCents: number;
+  reason: string | null;
+  state: string;
+  createdBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface OrderRedemption {
+  id: number;
+  promotionId: number;
+  name: string;
+  code: string;
+  discountCents: number;
+  reversedAt: string | null;
 }
 
 export interface OrderEvent {
@@ -219,8 +259,32 @@ export interface Address {
 export interface OrderDetail extends OrderListItem {
   lines: OrderLine[];
   events: OrderEvent[];
+  fulfillments: OrderFulfillment[];
+  refunds: OrderRefund[];
+  promotions: OrderRedemption[];
   shippingAddress: Address | null;
   transitions: OrderTransition[];
+}
+
+export interface OrderFormOptions {
+  customers: Array<{ id: number; email: string; name: string }>;
+  variants: Array<{
+    id: number;
+    sku: string;
+    name: string;
+    priceCents: number;
+    stockOnHand: number;
+  }>;
+  shippingMethods: Array<{
+    code: string;
+    name: string;
+    calculator: string;
+    rateCents: number;
+    minOrderCents: number;
+  }>;
+  paymentMethods: Array<{ code: string; name: string }>;
+  taxRate: number;
+  currency: string;
 }
 
 export interface OrderListResponse extends Paginated<OrderListItem> {
@@ -348,6 +412,29 @@ export interface Plugin {
   enabled: boolean;
   installedAt: string | null;
   createdAt: string;
+  homepage: string | null;
+  permissions: string[];
+  dependencies: string[];
+  routePrefix: string | null;
+  hasPage: boolean;
+  jobTypes: string[];
+  navigation: Array<{ href: string; label: string; icon: string; section?: string }>;
+  configSchema: Array<{
+    key: string;
+    label: string;
+    type: 'text' | 'number' | 'boolean' | 'select';
+    required?: boolean;
+    options?: string[];
+    defaultValue?: string;
+    hint?: string;
+  }>;
+}
+
+export interface PluginNavigation {
+  sections: Array<{
+    label: string;
+    items: Array<{ href: string; label: string; icon: string; pluginKey: string }>;
+  }>;
 }
 
 export interface TaxCategory {
@@ -464,6 +551,7 @@ export interface SystemStatus {
   redis: { mode: 'redis' | 'memory'; connected: boolean; lastError: string | null };
   queue: {
     pending: number;
+    running: number;
     processed: number;
     failed: number;
     recent: Array<{
@@ -471,10 +559,23 @@ export interface SystemStatus {
       type: string;
       payload: Record<string, unknown>;
       createdAt: string;
-      status: 'processed' | 'failed';
-      finishedAt: string;
+      attempts: number;
+      status: 'pending' | 'running' | 'done' | 'failed';
+      lastError: string | null;
+      finishedAt: string | null;
+    }>;
+    failedJobs: Array<{
+      id: string;
+      type: string;
+      payload: Record<string, unknown>;
+      attempts: number;
+      maxAttempts: number;
+      lastError: string | null;
+      createdAt: string;
+      finishedAt: string | null;
     }>;
   };
+  migrations: Array<{ version: string; name: string; appliedAt: string | null }>;
   counts: { products: number; customers: number; orders: number; administrators: number };
   runtime: { node: string; uptimeSeconds: number; memoryMb: number; env: string };
 }

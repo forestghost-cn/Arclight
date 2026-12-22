@@ -28,11 +28,15 @@ apps/admin/
 
 ## 1. 数据层
 
-### 1.1 建表
+### 1.1 建表（迁移）
 
-在 `apps/api/src/db/schema.ts` 的 `SCHEMA_SQL` 末尾追加建表语句，并同步补索引：
+新增表或字段时，在 `apps/api/src/db/migrations.ts` 的 `MIGRATIONS` 末尾追加一个版本（现有最新为 `004`），而不是只改 `schema.ts`：
 
-```sql
+```ts
+{
+  version: '005',
+  name: 'suppliers',
+  sql: `
 CREATE TABLE IF NOT EXISTS supplier (
   id serial PRIMARY KEY,
   code text NOT NULL UNIQUE,
@@ -45,13 +49,17 @@ CREATE TABLE IF NOT EXISTS supplier (
 );
 
 CREATE INDEX IF NOT EXISTS idx_supplier_enabled ON supplier(enabled);
+`,
+  downSql: 'DROP TABLE IF EXISTS supplier;',
+}
 ```
 
 注意事项：
 
-- 只能使用幂等语句（`IF NOT EXISTS`、`ON CONFLICT`），因为每次启动都会执行。
-- `DbService.applySchema()` 以 `;` 切分语句，不要在同一个字符串里写 `$$ ... $$` 函数体或含 `;` 的字符串字面量。
-- 给已有表加字段用可重复执行的 `ALTER TABLE x ADD COLUMN IF NOT EXISTS ...`（参考 `collection.parent_id`），新建关联表参考 `product_collection`。
+- 迁移整段执行（PGlite 用 `exec`，PostgreSQL 用 `query`），因此可以包含多条语句，但**只会执行一次**；已执行版本记录在 `schema_migration`。
+- 为了兼容旧库与人工重跑，语句仍建议保持幂等（`IF NOT EXISTS`）。
+- 给已有表加字段用可重复执行的 `ALTER TABLE x ADD COLUMN IF NOT EXISTS ...`（参考迁移 `003` 的订单字段），新建关联表参考 `product_collection`。
+- `schema.ts` 的 `SCHEMA_SQL` 现在只作为 `001_init` 基线；新增结构请写迁移，不要改基线，否则旧库不会得到更新。
 - 主键统一 `serial`，时间统一 `timestamptz`，金额统一以「分」存储的 `integer`，命名为 `*_cents`。
 - 嵌入的 PGlite 与外部 PostgreSQL 共用同一份 SQL，避免使用 PGlite 不支持的扩展。
 
@@ -201,6 +209,8 @@ await this.cache.bump('suppliers');
 
 ### 2.5 后台任务（可选）
 
+队列已持久化到 `job_record`，任务在入队时落库，重启后会继续执行，失败按 30s / 60s 退避重试，最终失败可在系统页重试。
+
 ```ts
 await this.queue.enqueue('supplier.sync', { supplierId: id });
 ```
@@ -224,29 +234,35 @@ export class SuppliersService implements OnModuleInit {
 
 未配置 Redis 时任务在进程内消费；失败会自动重试最多 3 次（处理器抛错即视为失败）。未注册处理器的任务类型会落到 `handle()` 的默认日志分支。参考实现：`apps/api/src/notifications/notifications.service.ts`。
 
-### 2.6 注册到插件目录
+### 2.6 注册插件清单
 
-后台的「插件」页读取 `plugin` 表，插件需要在 `apps/api/src/db/seed.ts` 的 `seedReferenceData()` 里 `pluginRows` 中登记一行，否则页面上看不到它：
+后台的「插件」页与启动同步都读取 `apps/api/src/plugins/manifests.ts`。新增插件只需在 `PLUGIN_MANIFESTS` 中追加一项，启动时会自动 upsert 到 `plugin` 表（不覆盖运营人员改过的安装/启用状态）：
 
 ```ts
-const pluginRows: Array<
-  [string, string, string, string, string, string, boolean, boolean, boolean]
-> = [
-  [
-    'suppliers',
-    'Supplier sync',
-    'Sync supplier catalogues nightly.',
-    '1.0.0',
-    'Arclight',
-    'operations',
-    false,
-    false,
-    false,
+{
+  key: 'suppliers',
+  name: 'Supplier sync',
+  description: 'Sync supplier catalogues nightly.',
+  version: '1.0.0',
+  author: 'Arclight',
+  category: 'operations',        // payment / operations / marketing / analytics
+  builtin: false,
+  defaultInstalled: false,       // 首次写入时的安装/启用状态
+  homepage: null,
+  permissions: ['catalog:read', 'catalog:write'],
+  tables: ['supplier'],
+  routePrefix: '/suppliers',
+  navigation: [],                // 例如 [{ label: 'Suppliers', href: '/suppliers/', icon: 'truck', section: 'Catalog' }]
+  jobTypes: ['supplier.sync'],
+  dependencies: [],              // 依赖的插件 key，安装时会校验
+  hasPage: true,
+  configSchema: [
+    { key: 'endpoint', label: 'Endpoint', type: 'text', required: true },
   ],
-];
+}
 ```
 
-字段顺序：`key`、名称、描述、版本、作者、分类（`payment` / `operations` / `marketing` / `analytics`）、`builtin`、`installed`、`enabled`。`installed_at` 由 `installed` 推导。写入用 `ON CONFLICT (key) DO NOTHING`，且该函数在每次启动都执行，因此重复启动不会覆盖运营人员已经改过的安装/启用状态。
+`navigation` 声明的入口会通过 `GET /api/plugins/navigation` 下发给管理端，停用插件后自动消失；`configSchema` 会在插件详情抽屉生成配置表单，读取用 `PluginsService.configValues(key)`。若模块需要访问 `PluginsService`，在模块的 `imports` 中加入 `PluginsModule`。
 
 然后让插件自身遵循启用开关：注入 `PluginsService` 并用插件 key 校验，停用后对应功能应当直接拒绝。
 
@@ -261,7 +277,7 @@ async sync() {
 }
 ```
 
-若模块需要访问 `PluginsService`，在模块的 `imports` 中加入 `PluginsModule`。参考实现见 `apps/api/src/cn-payments/cn-payments.service.ts`。
+参考实现见 `apps/api/src/cn-payments/cn-payments.service.ts`。
 
 ---
 
@@ -354,7 +370,9 @@ export default function SuppliersPage() {
 
 ### 3.3 导航注册
 
-在 `apps/admin/components/shell.tsx` 中：
+管理端导航分两部分：核心模块在 `apps/admin/components/shell.tsx` 的 `NAV_SECTIONS` 中维护；插件入口由插件清单的 `navigation` 声明，启动后通过 `GET /api/plugins/navigation` 注入（停用插件即消失）。因此**新增插件不需要改 `shell.tsx`**。
+
+核心页面（非插件）仍按以下方式注册：
 
 1. 在 `NAV_SECTIONS` 对应分组里加一项：
 
@@ -368,7 +386,7 @@ export default function SuppliersPage() {
 '/suppliers': 'Suppliers',
 ```
 
-图标必须是 `components/icons.tsx` 已存在的 `IconName`，新增图标请在该文件的 `PATHS` 中补充 path。
+图标必须是 `components/icons.tsx` 已存在的 `IconName`，新增图标请在该文件的 `PATHS` 中补充 path；插件清单里的 `icon` 使用同一套名称。
 
 ### 3.4 多语言
 

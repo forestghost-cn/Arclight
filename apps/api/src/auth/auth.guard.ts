@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { Reflector } from '@nestjs/core';
 import { AuthService } from './auth.service';
 import { ApiKeysService, API_KEY_PREFIX } from '../api-keys/api-keys.service';
+import { requiredPermission } from './permissions';
 import { IS_PUBLIC_KEY, ROLES_KEY, AuthUser } from '../common/decorators';
 
 export const SESSION_COOKIE = 'va_session';
@@ -59,10 +60,28 @@ export class RolesGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
+    const request = context.switchToHttp().getRequest();
+    const user = request.user as AuthUser | undefined;
+
+    if (user?.role === 'superadmin') return true;
+
+    // API keys are evaluated against permission points instead of role names, so
+    // a key can be scoped to one domain regardless of its label. This also covers
+    // read routes that carry no `@Roles` metadata.
+    if (user?.kind === 'api-key') {
+      const need = requiredPermission(request.method, request.path);
+      if (need) {
+        const granted = user.permissions ?? [];
+        if (!granted.includes('*') && !granted.includes(need)) {
+          throw new ForbiddenException(`API key is missing the ${need} permission`);
+        }
+        return true;
+      }
+    }
+
+    // Public routes carry no roles and no user; the JWT guard already returned.
     if (!roles || roles.length === 0) return true;
-    const user = context.switchToHttp().getRequest().user as AuthUser | undefined;
     if (!user) throw new UnauthorizedException('Not authenticated');
-    if (user.role === 'superadmin') return true;
     if (!roles.includes(user.role)) {
       throw new ForbiddenException('Your role does not allow this action');
     }

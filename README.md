@@ -1,6 +1,6 @@
 # Arclight Commerce Admin
 
-一个独立实现的电商运营后台：NestJS 11 提供 API 与管理端静态托管，Next.js 15 构建管理界面，默认使用嵌入式 PGlite（可切换 PostgreSQL），缓存/队列可选用 Redis。
+一个独立实现的电商运营后台：NestJS 11 提供 API 与管理端静态托管，Next.js 15 构建管理界面，默认使用嵌入式 PGlite（可切换 PostgreSQL），缓存可选用 Redis，后台任务落库持久化。
 
 > An independent commerce operations console. Not affiliated with, endorsed by, or containing code from Vendure GmbH.
 
@@ -11,14 +11,14 @@
 | 仪表盘 | 净收入/订单/新客户/客单价指标与环比、收入趋势、订单状态分布、最近订单、热销商品、低库存、审计动态 |
 | 商品 | 列表搜索/筛选/排序/分页、批量启停与删除、商品详情（基础信息、变体、属性、媒体）、SKU 唯一性校验 |
 | 属性 / 集合 / 资源库 | 商品筛选属性与可选值、多级嵌套集合与商品多集合归属、图片 URL 资源登记与引用统计 |
-| 订单 | 状态标签页与计数、搜索、订单详情抽屉、状态流转（待付款→授权→结算→发货→送达/取消）、库存扣减与回补、事件时间线 |
-| 通知邮件 | 订单流转生成交易邮件出站记录，状态筛选、正文预览、重发，受 `email-notifications` 插件启停控制（当前为模拟投递） |
-| 促销 | 百分比/固定金额折扣、整单或指定商品、时间窗口、状态筛选与启停（配置项，尚未接入订单计价） |
+| 订单 | 状态标签页与计数、搜索、新建订单抽屉（客户/多行商品/配送/支付/优惠码）、改单重算、状态流转、履约单（部分发货、承运商与单号）、退款单、库存扣减与回补、事件时间线 |
+| 通知邮件 | 订单流转生成交易邮件出站记录，状态筛选、正文预览、重发；支持 SMTP 投递（未配置时模拟发送）；含管理员邀请模板 |
+| 促销 | 条件（最低金额/包含商品/客户分组/属性）与动作（整单百分比、整单固定、行固定、免运费）、优先级的计价引擎，下单时命中并可解释 |
 | 客户 | 搜索、分组筛选、累计订单与消费、客户档案抽屉、地址、最近订单、新建客户 |
 | 客户分组 | 分组维护与成员增删 |
-| 配置 | 配送方式、支付方式、税费（分类 + 税率）、全局设置 |
-| 插件 | 插件目录与统计、安装/卸载、启停，插件自带功能入口（订单 CSV 导出、交易邮件） |
-| 系统 | 管理员与角色、渠道、API 密钥（`x-api-key`）、权限说明、运行时/数据库/缓存/队列诊断 |
+| 配置 | 配送方式、支付方式、税费（分类 + 税率）、全局设置、Webhook 端点与投递记录 |
+| 插件 | 插件清单声明化（权限/依赖/路由/导航/任务/配置 schema）、安装校验依赖、插件配置、导航由接口下发 |
+| 系统 | 管理员与角色、渠道、API 密钥（`x-api-key`，权限点/过期/限流）、迁移版本、失败任务重试、运行时/数据库/缓存/队列诊断 |
 
 - 多语言：默认英文，右上角可切换中文，选择持久化在 `localStorage`
 - 鉴权：Cookie 会话 + JWT（`httpOnly`、`sameSite=lax`）、角色 `superadmin / admin / viewer`
@@ -26,7 +26,7 @@
 
 ## 技术栈
 
-- 后端：NestJS 11、`class-validator`、`pg` / `@electric-sql/pglite`、`ioredis`、`jsonwebtoken`
+- 后端：NestJS 11、`class-validator`、`pg` / `@electric-sql/pglite`、`ioredis`、`jsonwebtoken`、`nodemailer`
 - 前端：Next.js 15（App Router，`output: 'export'` 静态导出）、React 19、Tailwind CSS 4
 - 运行形态：单进程。Nest 同时提供 `/api/*` 与 `apps/admin/out` 静态站点（构建时复制到 `apps/api/dist/public`）
 
@@ -66,8 +66,14 @@ npm run dev:admin
 | `JWT_SECRET` | 仅开发有默认值 | **生产必填**，≥ 32 字符，缺失则拒绝启动 |
 | `DATABASE_URL` | 空 | 为空时使用 PGlite，例如 `postgres://user:pass@host:5432/db?sslmode=require` |
 | `PGLITE_DIR` | 生产 `/tmp/arclight/pgdata`，开发 `./.data/pgdata` | PGlite 数据目录 |
-| `REDIS_URL` | 空 | 为空时使用进程内缓存与队列 |
+| `REDIS_URL` | 空 | 为空时使用进程内缓存；任务队列始终落库，不依赖 Redis |
 | `SEED_DEMO_DATA` | 开发 `true`，生产 `false` | 是否写入演示数据 |
+| `SLOW_QUERY_MS` | `400` | 超过该耗时的 SQL 会写 warn 日志 |
+| `SMTP_HOST` | 空 | 为空时邮件记录为「模拟发送」 |
+| `SMTP_PORT` | `587` | SMTP 端口 |
+| `SMTP_SECURE` | `false` | `true` 使用 TLS |
+| `SMTP_USER` / `SMTP_PASS` | 空 | SMTP 认证凭据 |
+| `SMTP_FROM` | `Arclight Store <no-reply@arclight.dev>` | 发件人 |
 | `ADMIN_DIST` | `apps/api/dist/public` | 管理端静态目录 |
 | `CORS_ORIGINS` | `http://localhost:3000` | 允许的跨域来源，逗号分隔 |
 | `COOKIE_SECURE` | 生产 `true` | 会话 Cookie 是否仅 HTTPS |
@@ -90,15 +96,17 @@ apps/api/src/
   common/         分页/搜索/时间等 HTTP 工具与装饰器
   catalog/        商品与变体
   facets/ collections/ assets/
-  orders/         订单、状态机、事件、库存
-  notifications/  交易邮件出站箱（模板、重发、队列投递）
-  api-keys/       API 密钥签发、校验与撤销
+  orders/         订单、状态机、履约、退款、事件、库存
+  pricing/        促销条件/动作与订单计价
+  notifications/  交易邮件出站箱（模板、SMTP 投递、重发）
+  webhooks/       Webhook 端点、HMAC 签名与投递记录
+  api-keys/       API 密钥签发、权限点、过期与限流
   promotions/ customers/ customer-groups/
   shipping/ payments/ taxes/
   settings/       管理员、渠道、角色、全局设置、系统诊断
   dashboard/
-  infra/          Redis 兼容缓存、任务队列
-  db/             schema、seed、数据库服务（PostgreSQL / PGlite）
+  infra/          缓存、持久化任务队列
+  db/             迁移注册表、schema、seed、数据库服务（PostgreSQL / PGlite）
 apps/admin/
   app/            路由页面（App Router，'use client'）
   components/     AppShell、UI 组件、图标、图表

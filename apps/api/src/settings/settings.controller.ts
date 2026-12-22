@@ -184,6 +184,12 @@ export class SettingsController {
     return this.settings.systemStatus();
   }
 
+  @Post('system/jobs/:id/retry')
+  @Roles('admin')
+  retryJob(@Param('id') id: string) {
+    return this.settings.retryJob(id);
+  }
+
   @Get('global-settings')
   globalSettings() {
     return this.settings.globalSettings();

@@ -6,8 +6,10 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Icon, type IconName } from './icons';
 import { Avatar, IconButton } from './ui';
 import { useAuth } from '@/lib/auth';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
+import type { PluginNavigation } from '@/lib/types';
 
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
@@ -42,10 +44,7 @@ const NAV_SECTIONS: Array<{
   },
   {
     label: 'Sales',
-    items: [
-      { href: '/orders/', label: 'Orders', icon: 'cart' },
-      { href: '/notifications/', label: 'Notifications', icon: 'mail' },
-    ],
+    items: [{ href: '/orders/', label: 'Orders', icon: 'cart' }],
   },
   {
     label: 'Marketing',
@@ -104,15 +103,29 @@ function normalizePath(pathname: string): string {
   return pathname;
 }
 
-function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarNav({
+  onNavigate,
+  pluginSections,
+}: {
+  onNavigate?: () => void;
+  pluginSections: Array<{
+    label: string;
+    items: Array<{ href: string; label: string; icon: IconName }>;
+  }>;
+}) {
   const pathname = normalizePath(usePathname());
   const searchParams = useSearchParams();
   const activeTab = searchParams.get('tab') ?? 'administrators';
   const { t } = useI18n();
 
+  const sections: Array<{
+    label: string;
+    items: Array<{ href: string; label: string; icon: IconName; tab?: string }>;
+  }> = [...NAV_SECTIONS, ...pluginSections];
+
   return (
     <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-      {NAV_SECTIONS.map((section) => (
+      {sections.map((section) => (
         <div key={section.label}>
           <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-faint">
             {t(section.label)}
@@ -334,6 +347,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = normalizePath(usePathname());
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pluginSections, setPluginSections] = useState<
+    Array<{ label: string; items: Array<{ href: string; label: string; icon: IconName }> }>
+  >([]);
+
+  useEffect(() => {
+    if (!user) return;
+    // Navigation contributed by installed plugins is fetched instead of being
+    // hardcoded here, so a new plugin never has to edit the shell.
+    api<PluginNavigation>('/plugins/navigation')
+      .then((result) =>
+        setPluginSections(
+          result.sections.map((section) => ({
+            label: section.label,
+            items: section.items.map((item) => ({
+              href: item.href,
+              label: item.label,
+              icon: item.icon as IconName,
+            })),
+          })),
+        ),
+      )
+      .catch(() => setPluginSections([]));
+  }, [user]);
 
   useEffect(() => {
     if (!loading && !user) router.replace('/login/');
@@ -390,7 +426,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <Suspense fallback={<div className="flex-1" />}>
-        <SidebarNav onNavigate={() => setMobileOpen(false)} />
+        <SidebarNav
+          onNavigate={() => setMobileOpen(false)}
+          pluginSections={pluginSections}
+        />
       </Suspense>
 
       <div className="mt-auto shrink-0 border-t border-line p-3">

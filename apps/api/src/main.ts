@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { config } from './config';
+import { AllExceptionsFilter, accessLog } from './common/observability';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -16,7 +17,9 @@ async function bootstrap(): Promise<void> {
 
   app.set('trust proxy', 1);
   app.use(cookieParser());
+  app.use(accessLog);
   app.enableCors({ origin: config.corsOrigins, credentials: true });
+  app.useGlobalFilters(new AllExceptionsFilter());
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

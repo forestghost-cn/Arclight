@@ -7,6 +7,7 @@ import {
 import { DbService } from '../db/db.service';
 import { RedisService } from '../infra/redis.service';
 import { QueueService } from '../infra/queue.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { hashPassword } from '../auth/password';
 import { iso, num } from '../common/http';
 import { AuthUser } from '../common/decorators';
@@ -19,6 +20,7 @@ export class SettingsService {
     private readonly db: DbService,
     private readonly redis: RedisService,
     private readonly queue: QueueService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async listUsers() {
@@ -60,6 +62,13 @@ export class SettingsService {
        VALUES ($1, $2, $3, $4, $5, 'active') RETURNING id`,
       [email, hashPassword(dto.password), dto.firstName, dto.lastName, dto.role],
     );
+    // The invite itself is queued: a mail outage must not block account creation.
+    await this.notifications
+      .sendTemplate('admin-invite', email, {
+        name: `${dto.firstName} ${dto.lastName}`.trim(),
+        email,
+      })
+      .catch(() => undefined);
     const users = await this.listUsers();
     return users.items.find((user) => user.id === num(row?.id));
   }
@@ -180,12 +189,14 @@ export class SettingsService {
   }
 
   async systemStatus() {
-    const [products, customers, orders, users, queue] = await Promise.all([
+    const [products, customers, orders, users, queue, failedJobs, migrations] = await Promise.all([
       this.db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM product'),
       this.db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM customer'),
       this.db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM shop_order'),
       this.db.queryOne<{ count: number }>('SELECT COUNT(*)::int AS count FROM admin_user'),
       this.queue.stats(),
+      this.queue.failedJobs(10),
+      this.db.migrations(),
     ]);
     return {
       database: {
@@ -193,7 +204,8 @@ export class SettingsService {
         connected: await this.db.ping(),
       },
       redis: this.redis.status(),
-      queue,
+      queue: { ...queue, failedJobs },
+      migrations,
       counts: {
         products: num(products?.count),
         customers: num(customers?.count),
@@ -209,8 +221,14 @@ export class SettingsService {
     };
   }
 
-  async globalSettings() {
-    const rows = await this.db.query<Record<string, unknown>>(
+  /** Re-queues a failed background job so an operator can recover it. */
+  async retryJob(id: string) {
+    const job = await this.queue.retry(id);
+    if (!job) throw new NotFoundException('Job not found');
+    return job;
+  }
+
+  async globalSettings() {    const rows = await this.db.query<Record<string, unknown>>(
       'SELECT key, value, updated_at FROM global_setting ORDER BY key ASC',
     );
     const settings: Record<string, string> = {};

@@ -701,9 +701,57 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     for (const row of rows) {
       await db.query(
         `INSERT INTO promotion (name, code, description, enabled, discount_type, discount_value,
-           applies_to, starts_at, ends_at, usage_limit, usage_count)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+           applies_to, starts_at, ends_at, usage_limit, usage_count, coupon_required)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true)`,
         row,
+      );
+    }
+  }
+
+  // Promotions are evaluated through conditions and actions; the legacy
+  // columns above stay in place for backwards compatibility.
+  const conditions = await db.queryOne<{ count: number }>(
+    'SELECT COUNT(*)::int AS count FROM promotion_condition',
+  );
+  if (Number(conditions?.count ?? 0) === 0) {
+    const promotionId = async (code: string): Promise<number | null> => {
+      const row = await db.queryOne<{ id: number }>('SELECT id FROM promotion WHERE code = $1', [code]);
+      return row ? Number(row.id) : null;
+    };
+    const welcome = await promotionId('WELCOME10');
+    if (welcome) {
+      await db.query(
+        `INSERT INTO promotion_condition (promotion_id, type, config) VALUES ($1, 'min_amount', $2)`,
+        [welcome, JSON.stringify({ amountCents: 5000 })],
+      );
+      await db.query(
+        `INSERT INTO promotion_action (promotion_id, type, value) VALUES ($1, 'order_percentage', 10)`,
+        [welcome],
+      );
+    }
+    const shell = await promotionId('SHELL15');
+    if (shell) {
+      const jackets = await db.query<{ id: number }>(
+        `SELECT id FROM product WHERE name ILIKE '%jacket%'`,
+      );
+      await db.query(
+        `INSERT INTO promotion_condition (promotion_id, type, config) VALUES ($1, 'contains_product', $2)`,
+        [shell, JSON.stringify({ productIds: jackets.map((row) => Number(row.id)) })],
+      );
+      await db.query(
+        `INSERT INTO promotion_action (promotion_id, type, value) VALUES ($1, 'order_percentage', 15)`,
+        [shell],
+      );
+    }
+    const launch = await promotionId('LAUNCH5');
+    if (launch) {
+      await db.query(
+        `INSERT INTO promotion_condition (promotion_id, type, config) VALUES ($1, 'min_amount', $2)`,
+        [launch, JSON.stringify({ amountCents: 2500 })],
+      );
+      await db.query(
+        `INSERT INTO promotion_action (promotion_id, type, value) VALUES ($1, 'order_fixed', 500)`,
+        [launch],
       );
     }
   }
@@ -887,53 +935,8 @@ export async function seedReferenceData(db: DbService): Promise<void> {
     );
   }
 
-  // Plugin catalogue. Installed/enabled flags are operator state, so new rows are
-  // only inserted when missing and existing rows are never overwritten.
-  const pluginRows: Array<
-    [string, string, string, string, string, string, boolean, boolean, boolean]
-  > = [
-    [
-      'cn-payments',
-      'Alipay / WeChat Pay',
-      'QR payments through Alipay and WeChat Pay, with sandbox intents and provider credentials.',
-      '1.2.0',
-      'Arclight',
-      'payment',
-      true,
-      true,
-      true,
-    ],
-    [
-      'csv-export',
-      'Order CSV export',
-      'Download recent orders as CSV for finance reconciliation and offline analysis.',
-      '1.0.0',
-      'Arclight',
-      'operations',
-      false,
-      false,
-      false,
-    ],
-    [
-      'email-notifications',
-      'Transactional email',
-      'Render order lifecycle emails into an outbox that can be reviewed and resent.',
-      '1.0.0',
-      'Arclight',
-      'operations',
-      true,
-      true,
-      true,
-    ],
-  ];
-  for (const row of pluginRows) {
-    await db.query(
-      `INSERT INTO plugin (key, name, description, version, author, category, builtin, installed, enabled, installed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $8 THEN now() ELSE NULL END)
-       ON CONFLICT (key) DO NOTHING`,
-      row,
-    );
-  }
+  // Plugin rows are owned by the manifest registry (see plugins/manifests.ts)
+  // and synced on boot, so nothing is inserted here.
 
   const categories = await db.queryOne<{ count: number }>(
     'SELECT COUNT(*)::int AS count FROM tax_category',

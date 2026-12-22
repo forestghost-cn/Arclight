@@ -527,9 +527,16 @@ function ApiKeysTab() {
   const { t } = useI18n();
   const { toast } = useToast();
   const { data, loading, error, refetch } = useApi<{ items: ApiKey[] }>('/api-keys');
+  const { data: catalog } = useApi<{
+    items: Array<{ id: string; label: string; domain: string }>;
+    roleDefaults: Record<string, string[]>;
+  }>('/api-keys/permissions');
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [expiresAt, setExpiresAt] = useState('');
+  const [rateLimit, setRateLimit] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -538,8 +545,16 @@ function ApiKeysTab() {
   function openCreate() {
     setName('');
     setRole('viewer');
+    setPermissions(catalog?.roleDefaults.viewer ?? []);
+    setExpiresAt('');
+    setRateLimit('');
     setFormError(null);
     setCreating(true);
+  }
+
+  function changeRole(next: 'viewer' | 'admin') {
+    setRole(next);
+    setPermissions(catalog?.roleDefaults[next] ?? []);
   }
 
   async function create() {
@@ -548,7 +563,13 @@ function ApiKeysTab() {
     try {
       const result = await api<{ item: ApiKey; secret: string }>('/api-keys', {
         method: 'POST',
-        body: JSON.stringify({ name: name.trim(), role }),
+        body: JSON.stringify({
+          name: name.trim(),
+          role,
+          permissions,
+          expiresAt: expiresAt ? new Date(expiresAt).toISOString() : undefined,
+          rateLimitPerMinute: rateLimit ? Number(rateLimit) : undefined,
+        }),
       });
       setCreating(false);
       setSecret(result.secret);
@@ -644,6 +665,9 @@ function ApiKeysTab() {
                       <Badge tone={key.role === 'admin' ? 'blue' : 'gray'}>
                         {key.role === 'admin' ? t('Read and write') : t('Read only')}
                       </Badge>
+                      <p className="mt-1 text-[10.5px] text-faint">
+                        {t('{count} permissions', { count: key.permissions.length })}
+                      </p>
                     </Td>
                     <Td className="text-[11.5px] text-muted">
                       {key.lastUsedAt ? formatDateTime(key.lastUsedAt) : t('Never used')}
@@ -653,6 +677,11 @@ function ApiKeysTab() {
                       <Badge tone={revoked ? 'red' : 'green'} dot>
                         {revoked ? t('Revoked') : t('Active')}
                       </Badge>
+                      {key.expiresAt ? (
+                        <p className="mt-1 text-[10.5px] text-faint">
+                          {t('Expires {date}', { date: formatDate(key.expiresAt) })}
+                        </p>
+                      ) : null}
                     </Td>
                     <Td>
                       {revoked ? null : (
@@ -704,12 +733,58 @@ function ApiKeysTab() {
             <Select
               id="api-key-role"
               value={role}
-              onChange={(event) => setRole(event.target.value as 'viewer' | 'admin')}
+              onChange={(event) => changeRole(event.target.value as 'viewer' | 'admin')}
             >
               <option value="viewer">{t('Read only')}</option>
               <option value="admin">{t('Read and write')}</option>
             </Select>
           </Field>
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-ink-soft">{t('Permissions')}</p>
+            <div className="grid max-h-40 gap-1.5 overflow-y-auto rounded-lg border border-line p-2.5">
+              {(catalog?.items ?? []).map((permission) => {
+                const checked = permissions.includes(permission.id);
+                return (
+                  <label
+                    key={permission.id}
+                    className="flex cursor-pointer items-center gap-2 text-[11.5px] text-ink-soft"
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-3.5 accent-brand-600"
+                      checked={checked}
+                      onChange={(event) =>
+                        setPermissions((current) =>
+                          event.target.checked
+                            ? [...new Set([...current, permission.id])]
+                            : current.filter((id) => id !== permission.id),
+                        )
+                      }
+                    />
+                    <span className="font-mono text-[10.5px] text-muted">{permission.id}</span>
+                    {t(permission.label)}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t('Expires at')} hint={t('Leave empty for no expiry')}>
+              <Input
+                type="date"
+                value={expiresAt}
+                onChange={(event) => setExpiresAt(event.target.value)}
+              />
+            </Field>
+            <Field label={t('Rate limit / minute')} hint={t('Optional requests per minute')}>
+              <Input
+                type="number"
+                min="1"
+                value={rateLimit}
+                onChange={(event) => setRateLimit(event.target.value)}
+              />
+            </Field>
+          </div>
           {formError ? <p className="text-[12px] text-rose-600">{formError}</p> : null}
         </div>
       </Modal>
@@ -761,7 +836,22 @@ function ApiKeysTab() {
 
 function SystemTab() {
   const { t } = useI18n();
+  const { toast } = useToast();
   const { data, loading, error, refetch } = useApi<SystemStatus>('/system/status');
+  const [retrying, setRetrying] = useState<string | null>(null);
+
+  async function retryJob(id: string) {
+    setRetrying(id);
+    try {
+      await api(`/system/jobs/${id}/retry`, { method: 'POST' });
+      toast(t('Job re-queued'), 'success', id.slice(0, 8));
+      refetch();
+    } catch (cause) {
+      toast(t('Could not retry the job'), 'error', (cause as Error).message);
+    } finally {
+      setRetrying(null);
+    }
+  }
 
   if (loading && !data) {
     return (
@@ -808,6 +898,7 @@ function SystemTab() {
       rows: [
         [t('Processed'), String(data.queue.processed)],
         [t('Failed'), String(data.queue.failed)],
+        [t('Running'), String(data.queue.running)],
       ],
     },
   ];
@@ -904,6 +995,59 @@ function SystemTab() {
       </Card>
 
       <Card>
+        <SectionHeading
+          title={t('Schema migrations')}
+          description={t('Applied versions recorded in the schema_migration table')}
+        />
+        <div className="divide-y divide-line px-5 pb-3">
+          {data.migrations.length === 0 ? (
+            <p className="py-6 text-center text-[12px] text-muted">{t('No migrations recorded')}</p>
+          ) : (
+            data.migrations.map((migration) => (
+              <div key={migration.version} className="flex items-center gap-3 py-2.5 text-[11.5px]">
+                <Badge tone="blue">{migration.version}</Badge>
+                <span className="font-mono text-[11px] text-ink-soft">{migration.name}</span>
+                <span className="ml-auto text-faint">{formatDateTime(migration.appliedAt)}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <SectionHeading
+          title={t('Failed jobs')}
+          description={t('Background work that exhausted its retries')}
+        />
+        <div className="divide-y divide-line px-5 pb-3">
+          {data.queue.failedJobs.length === 0 ? (
+            <p className="py-6 text-center text-[12px] text-muted">{t('No failed jobs')}</p>
+          ) : (
+            data.queue.failedJobs.map((job) => (
+              <div key={job.id} className="flex items-center gap-3 py-2.5 text-[11.5px]">
+                <Badge tone="red">{t('Failed')}</Badge>
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-[11px] text-ink-soft">{job.type}</p>
+                  <p className="truncate text-[10.5px] text-faint">
+                    {job.lastError ?? '—'} · {job.attempts}/{job.maxAttempts}
+                  </p>
+                </div>
+                <span className="text-faint">{formatDate(job.finishedAt)}</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={retrying === job.id}
+                  onClick={() => retryJob(job.id)}
+                >
+                  {t('Retry')}
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
+      <Card>
         <SectionHeading title={t('Recent jobs')} description={t('Queue activity processed by this instance')} />
         <div className="divide-y divide-line px-5 pb-3">
           {data.queue.recent.length === 0 ? (
@@ -911,7 +1055,7 @@ function SystemTab() {
           ) : (
             data.queue.recent.map((job) => (
               <div key={job.id} className="flex items-center gap-3 py-2.5 text-[11.5px]">
-                <Badge tone={job.status === 'processed' ? 'green' : 'red'}>{job.status}</Badge>
+                <Badge tone={job.status === 'done' ? 'green' : 'red'}>{job.status}</Badge>
                 <span className="font-mono text-[11px] text-ink-soft">{job.type}</span>
                 <span className="ml-auto text-faint">{formatDate(job.finishedAt)}</span>
               </div>

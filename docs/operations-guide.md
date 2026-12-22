@@ -44,8 +44,14 @@ npm run dev:admin      # 只跑管理端（3000 端口，API 走 3001）
 | `JWT_SECRET` | 仅开发有默认值 | **生产必须设置**，≥ 32 字符，缺失会拒绝启动 |
 | `DATABASE_URL` | 空 | 例如 `postgres://user:pass@host:5432/db?sslmode=require`；留空用 PGlite |
 | `PGLITE_DIR` | 生产 `/tmp/arclight/pgdata`，开发 `./.data/pgdata` | PGlite 数据目录 |
-| `REDIS_URL` | 空 | 留空时使用进程内缓存/队列 |
+| `REDIS_URL` | 空 | 留空时使用进程内缓存；任务队列落库，不依赖 Redis |
 | `SEED_DEMO_DATA` | 开发 `true`，生产 `false` | 是否写入演示数据与演示账号 |
+| `SLOW_QUERY_MS` | `400` | 慢查询日志阈值（毫秒） |
+| `SMTP_HOST` | 空 | SMTP 主机；留空时邮件为模拟发送 |
+| `SMTP_PORT` | `587` | SMTP 端口 |
+| `SMTP_SECURE` | `false` | `true` 时使用 TLS |
+| `SMTP_USER` / `SMTP_PASS` | 空 | SMTP 认证凭据 |
+| `SMTP_FROM` | `Arclight Store <no-reply@arclight.dev>` | 发件人 |
 | `ADMIN_DIST` | `apps/api/dist/public` | 管理端静态文件目录 |
 | `CORS_ORIGINS` | `http://localhost:3000` | 允许的跨域来源，逗号分隔 |
 | `COOKIE_SECURE` | 生产 `true` | 会话 Cookie 是否仅 HTTPS |
@@ -58,7 +64,11 @@ openssl rand -hex 32
 
 ### 1.4 数据库初始化
 
-启动时会自动执行 `apps/api/src/db/schema.ts` 中的建表语句（`IF NOT EXISTS`，可重复执行）。当 `SEED_DEMO_DATA=true` 时，会在服务监听后于后台写入演示数据（商品、订单、客户、渠道、支付/配送/税率等），因此冷启动不会阻塞健康检查。
+启动时按 `apps/api/src/db/migrations.ts` 的注册表顺序执行迁移，已执行版本记录在 `schema_migration`（版本、名称、执行时间），因此重复启动不会重放。空库会依次执行 `001_init` 到最新版本；旧库首次升级只登记基线版本，随后补跑新增迁移。迁移整段执行（PGlite 用 `exec`，PostgreSQL 用 `query`），不再依赖 `split(';')`。
+
+当 `SEED_DEMO_DATA=true` 时，会在服务监听后于后台写入演示数据（商品、订单、客户、渠道、支付/配送/税率等），因此冷启动不会阻塞健康检查。插件目录不再由种子写入，而是每次启动按 `apps/api/src/plugins/manifests.ts` 同步元数据（不会覆盖运营人员改过的安装/启用状态）。
+
+回滚：每个迁移都带 `downSql`，需要在维护窗口手工执行；系统不做自动回滚。
 
 ---
 
@@ -120,14 +130,33 @@ openssl rand -hex 32
 ### 3.6 订单（Orders）
 
 - 列表：状态标签页（含各状态计数）、搜索订单号/客户邮箱/姓名、分页。
-- 详情抽屉：商品行、金额（小计/运费/税费/合计）、客户信息、收货地址、支付与履约状态、操作时间线。
-- 状态流转：按「等待付款 → 授权 → 结算 → 发货 → 送达」推进；任意未完结订单可取消。流转会写入审计事件，并在「交易邮件」插件启用时为客户生成通知邮件。
+- 新建订单：页头「New order」打开抽屉，选择已有客户或填写邮箱新建客户，添加多行商品（变体 + 数量）、配送方式、支付方式与可选优惠码；金额、折扣、税费与运费由服务端计价后返回。
+- 改单：处于「Draft / ArrangingPayment」的订单可「Edit lines」整单重算行项目，促销兑换记录同步重建，事件时间线记录改动。
+- 详情抽屉：商品行（含行折扣、已履约/已退款数量）、金额（小计/折扣/运费/税费/合计）、已命中促销、客户信息、收货地址、支付与履约状态、履约单、退款单、操作时间线。
+- 状态流转：按「等待付款 → 授权 → 结算」推进；结算后通过「Fulfil items」创建履约单（可部分发货、填写承运商与单号），发货/送达状态由履约单聚合；任意未完结订单可取消。
+- 取消已支付订单会自动生成待处理的退款单；取消或改单会回退促销兑换次数。
 - 下单（置为「等待付款」）时按订单行扣减库存，取消已下单订单时回补；状态并发变更会提示「订单已变更，请刷新重试」。
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/orders` | 登录用户 | 列表（`state`、`search`、`page`、`pageSize`） |
+| `GET /api/orders/form-options` | 登录用户 | 新建订单所需的客户、变体、配送/支付方式与税率 |
+| `POST /api/orders` | admin | 创建订单（客户或邮箱、`lines`、配送/支付、`couponCodes`、地址） |
+| `PATCH /api/orders/:id/lines` | admin | 整单替换行项目并重算 |
+| `POST /api/orders/:id/transitions` | admin | 状态流转，`{ transition, note? }` |
+| `POST /api/orders/:id/fulfillments` | admin | 创建履约单（`lines` 省略时发全部剩余） |
+| `PATCH /api/orders/:id/fulfillments/:fulfillmentId` | admin | 标记送达 |
+| `POST /api/orders/:id/refunds` | admin | 登记退款（金额不超过已支付余额） |
+| `PATCH /api/orders/:id/refunds/:refundId` | admin | 标记已退款或取消退款 |
 
 ### 3.7 促销（Promotions）
 
 - 支持百分比或固定金额折扣，可限定整单或指定商品，设置生效/失效时间与使用上限。
 - 列表按状态（Active / Scheduled / Expired / Disabled）筛选，可启停、编辑、删除。
+- 计价引擎读取 `promotion_condition` / `promotion_action`：条件支持最低金额、包含商品、客户分组、属性值；动作支持整单百分比、整单固定、行固定、免运费，按 `priority` 依次计算并把折扣分摊到行。
+- 种子促销带优惠码（`coupon_required`），需在新建订单时填写对应优惠码才会命中；演示数据含 `WELCOME10`（满 50 减 10%）、`SHELL15`（含夹克商品的 15%）、`LAUNCH5`（满 25 减 5 元）。
 
 ### 3.8 客户与客户分组
 
@@ -201,6 +230,8 @@ openssl rand -hex 32
 
 - 入口：设置页「API keys」标签，或侧边栏「配置 → API keys」。
 - 创建时选择角色：`Read only`（viewer）或 `Read and write`（admin）；密钥不能是 superadmin。
+- 创建时可勾选权限点（`catalog:read`、`orders:write` 等），不勾选则按角色默认值；还可设置过期时间与每分钟请求上限。
+- 权限点决定 API 密钥能访问哪些域：只读密钥访问写接口返回 403；过期密钥返回 401；超限返回 429；修改权限立即生效。
 - 明文形如 `ak_<48 位十六进制>`，**只在创建弹窗中显示一次**；列表仅展示前 11 个字符。
 - 撤销后立即失效（下次请求返回 401），记录保留用于审计。
 - 调用方式（二选一，无需 Cookie）：
@@ -215,50 +246,59 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `GET /api/api-keys` | admin | 密钥列表（不含明文与哈希） |
-| `POST /api/api-keys` | admin | `{"name": "...", "role": "viewer" \| "admin"}`，返回 `{ item, secret }` |
+| `GET /api/api-keys/permissions` | admin | 权限点目录与角色默认值 |
+| `POST /api/api-keys` | admin | `{"name": "...", "role": "viewer" \| "admin", "permissions": [...], "expiresAt": "...", "rateLimitPerMinute": 60}`，返回 `{ item, secret }` |
 | `DELETE /api/api-keys/:id` | admin | 撤销密钥（重复撤销返回 400） |
 
 ### 3.13 插件（Plugins）
 
-位于侧边栏「配置 → 插件」，用于查看已注册插件、安装/卸载、启停以及插件自带的功能入口。
+位于侧边栏「配置 → 插件」，用于查看已注册插件、安装/卸载、启停、查看详情与配置插件自带的功能。
 
 顶部四张统计卡：插件总数（Catalogue）、已安装（Installed）、已启用（Enabled）、可安装（Available）。下方可按「全部 / 已安装 / 可安装」筛选并搜索名称或 key。
 
 | 操作 | 说明 |
 | --- | --- |
-| 安装（Install） | 把插件置为已安装并同时启用，记录安装时间 |
+| 安装（Install） | 先校验依赖插件是否已安装，缺失时拒绝并列出缺少的 key |
 | 启停（Switch） | 仅对已安装插件可用；停用后插件功能立即失效，不需要卸载 |
 | 卸载（Uninstall） | 二次确认后清除安装状态与启用状态；内置插件不显示卸载按钮 |
-| 插件功能 | 例如 `Order CSV export` 启用后卡片上出现「Download orders CSV」下载按钮 |
+| 详情（Details） | 展示版本/作者/路由前缀/任务类型/权限/依赖，并可编辑插件配置（由 manifest 的 `configSchema` 生成表单） |
+| 插件功能 | `Order CSV export` 启用后卡片出现「Generate orders export」，任务进入持久化队列，完成后在导出历史中下载 |
 
-内置插件 `Alipay / WeChat Pay`（`cn-payments`）不可卸载：停用后创建支付宝/微信支付意图会直接返回 400，并提示到插件页启用。内置插件 `Transactional email`（`email-notifications`）停用后不再生成订单通知邮件。
+插件元数据（名称、版本、权限、依赖、路由、导航、任务类型、配置 schema）来自 `apps/api/src/plugins/manifests.ts`，每次启动同步到 `plugin` 表但不会覆盖安装/启用状态；管理端导航由 `GET /api/plugins/navigation` 下发，新增插件无需改 `shell.tsx`。内置插件 `Alipay / WeChat Pay`（`cn-payments`）不可卸载：停用后创建支付宝/微信支付意图会直接返回 400。内置插件 `Transactional email`（`email-notifications`）停用后不再生成订单通知邮件，其「Notifications」导航项也会随插件停用消失。
 
 接口：
 
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `GET /api/plugins` | 登录用户 | 插件列表与统计 |
-| `POST /api/plugins/:key/install` | admin | 安装插件（已安装返回 400） |
+| `GET /api/plugins/navigation` | 登录用户 | 已启用插件贡献的导航分组 |
+| `GET /api/plugins/:key/config` | 登录用户 | 配置 schema 与当前值 |
+| `PUT /api/plugins/:key/config` | admin | 保存插件配置（按 schema 校验并写入审计） |
+| `POST /api/plugins/:key/install` | admin | 安装插件（依赖缺失或已安装返回 400） |
 | `POST /api/plugins/:key/uninstall` | admin | 卸载插件（内置或未安装返回 400） |
 | `PATCH /api/plugins/:key` | admin | `{"enabled": true/false}` 启停（未安装返回 400） |
-| `GET /api/plugins/csv-export/orders.csv` | admin | 导出最近 1000 条订单；插件未启用返回 400 |
+| `POST /api/plugins/csv-export/jobs` | admin | 入队一次订单导出，返回任务记录 |
+| `GET /api/plugins/csv-export/jobs` | 登录用户 | 最近导出文件与任务状态 |
+| `GET /api/plugins/csv-export/jobs/:id/download` | 登录用户 | 下载导出文件 |
+| `GET /api/plugins/csv-export/orders.csv` | admin | 同步导出（兼容旧入口，插件未启用返回 400） |
 
-如何新增一个插件，见 [插件开发指引](./plugin-development-guide.md) 的「注册插件目录」小节。
+如何新增一个插件，见 [插件开发指引](./plugin-development-guide.md) 的「注册插件清单」小节。
 
 ### 3.14 通知邮件（Notifications）
 
-位于侧边栏「销售 → Notifications」，展示由订单流转生成的交易邮件（对应内置插件 `email-notifications`）。
+位于侧边栏「销售 → Notifications」，展示由订单流转生成的交易邮件（对应内置插件 `email-notifications`，导航项由插件清单下发）。
 
 | 能力 | 说明 |
 | --- | --- |
 | 自动生成 | 订单进入「等待付款 / 授权 / 结算 / 发货 / 送达 / 取消」时，按事件选择模板并写入出站箱 |
 | 模板 | `order-confirmation`、`payment-authorized`、`payment-settled`、`order-shipped`、`order-delivered`、`order-cancelled` |
+| 管理模板 | `admin-invite`（新建管理员时自动入队）、`admin-password-reset` |
 | 状态 | `queued`（排队）、`sent`（已发送）、`failed`（失败），可按状态与收件人/主题/订单号筛选 |
 | 预览 | 抽屉中展示主题、模板、尝试次数、发送时间与邮件正文（沙箱 iframe） |
-| 重发 | 重新入队并投递，尝试次数累加 |
+| 重发 | 重新入队并投递，尝试次数累加；失败按队列退避重试 |
 | 插件门控 | 插件停用后不再生成新邮件，重发返回 400；历史记录仍可查看 |
 
-> 当前投递为**模拟发送**：队列处理器把记录置为 `sent` 并写入 `sent_at`，不会访问 SMTP 服务器。接入 `nodemailer` 后可替换 `NotificationsService.deliver()`。
+> 配置 `SMTP_HOST`（及 `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`）后通过 `nodemailer` 真实投递；未配置时记录会标记为 `sent` 但不访问外部服务。插件详情中的「Reply-to address」会写入配置并作用于后续投递。
 
 接口：
 
@@ -267,6 +307,37 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 | `GET /api/notifications` | 登录用户 | 列表（`status`、`search`、`page`、`pageSize`），返回状态计数与插件是否启用 |
 | `GET /api/notifications/:id` | 登录用户 | 详情，含 `bodyHtml` |
 | `POST /api/notifications/:id/resend` | admin | 重新入队；插件停用返回 400 |
+
+### 3.15 Webhook
+
+订单事件可外发到自建端点：`order.created`、`order.state-changed`、`order.fulfilled`、`order.delivered`、`order.refund-requested`、`order.refund-updated`。
+
+- 每个端点保存 URL、订阅事件（逗号分隔，`*` 表示全部）与签名密钥；创建时返回一次明文密钥。
+- 投递使用 `POST` + JSON，请求头包含 `X-Arclight-Event`、`X-Arclight-Delivery` 与 `X-Arclight-Signature: sha256=<HMAC-SHA256(body, secret)>`；超时 5 秒。
+- 投递先落 `webhook_delivery` 再发送，记录响应码、尝试次数与错误；失败按队列退避重试。
+- 系统页「Failed jobs」可查看并重试最终失败的投递任务。
+
+接口：
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/webhooks` | 登录用户 | 端点列表与最近 20 条投递记录 |
+| `POST /api/webhooks` | admin | 创建端点，返回 `{ item, secret }` |
+| `PATCH /api/webhooks/:id` | admin | 更新 URL / 事件 / 描述 / 启停 |
+| `DELETE /api/webhooks/:id` | admin | 删除端点（连带投递记录） |
+
+### 3.16 系统诊断
+
+设置页「System」标签展示数据库驱动与连通性、缓存模式、队列计数（待处理/运行中/已处理/失败）、迁移版本、失败任务列表与运行时信息。
+
+- 队列任务落库到 `job_record`，重启后继续执行 `pending` 与中断的 `running` 任务；失败任务可在页面直接「Retry」。
+- 每个 `/api` 请求都会记录方法、路径、状态码、耗时与操作者；5xx 会额外记录堆栈，响应体统一为 `{ statusCode, message, error, path, timestamp }`，不返回堆栈。
+- 超过 `SLOW_QUERY_MS`（默认 400ms）的 SQL 会写 warn 日志。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/system/status` | admin | 运行状态、队列计数、失败任务与迁移版本 |
+| `POST /api/system/jobs/:id/retry` | admin | 重新入队一个失败任务 |
 
 ---
 

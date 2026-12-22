@@ -22,4 +22,7 @@ export interface AuthUser {
   role: string;
   status: string;
   lastLoginAt: string | null;
+  /** Session users are gated by roles, API keys by permissions. */
+  kind?: 'session' | 'api-key';
+  permissions?: string[];
 }

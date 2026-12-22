@@ -12,13 +12,18 @@ export class ApiKeysController {
     return this.apiKeys.list();
   }
 
+  @Get('permissions')
+  permissions() {
+    return this.apiKeys.permissionCatalog();
+  }
+
   @Post()
   create(@Body() dto: CreateApiKeyDto, @CurrentUser() user: AuthUser) {
     return this.apiKeys.create(dto, user);
   }
 
   @Delete(':id')
-  revoke(@Param('id', ParseIntPipe) id: number) {
-    return this.apiKeys.revoke(id);
+  revoke(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.apiKeys.revoke(id, user);
   }
 }

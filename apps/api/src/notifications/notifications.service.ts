@@ -5,6 +5,8 @@ import {
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
+import nodemailer from 'nodemailer';
+import { config } from '../config';
 import { DbService } from '../db/db.service';
 import { QueueService } from '../infra/queue.service';
 import { PluginsService } from '../plugins/plugins.service';
@@ -74,6 +76,24 @@ const FALLBACK_TEMPLATE: EmailTemplate = {
   message: 'There is a new update on order {{code}}.',
 };
 
+/** Administrative templates that are not tied to an order. */
+const ADMIN_TEMPLATES: Record<string, EmailTemplate> = {
+  'admin-invite': {
+    key: 'admin-invite',
+    subject: 'Your {{store}} administrator account',
+    heading: 'Welcome, {{name}}',
+    message:
+      'An administrator account was created for {{email}}. Sign in with the temporary password you received and change it after the first login.',
+  },
+  'admin-password-reset': {
+    key: 'admin-password-reset',
+    subject: 'Reset your {{store}} password',
+    heading: 'Password reset requested',
+    message:
+      'A password reset was requested for {{email}}. If this was not you, ignore this message and contact support.',
+  },
+};
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -85,6 +105,32 @@ function escapeHtml(value: unknown): string {
 
 function formatMoney(cents: number, currency: string): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+}
+
+/** Shared shell so transactional and administrative emails stay consistent. */
+function renderEmail(input: {
+  storeName: string;
+  supportEmail: string;
+  heading: string;
+  message: string;
+  rows: Array<[string, string]>;
+}): string {
+  const rows = input.rows
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:6px 0;color:#6b7a75">${escapeHtml(label)}</td><td style="padding:6px 0;text-align:right">${escapeHtml(value)}</td></tr>`,
+    )
+    .join('');
+  return `<!doctype html>
+<html><body style="margin:0;background:#f6f7f5;font-family:Helvetica,Arial,sans-serif;color:#1c2b27">
+  <div style="max-width:520px;margin:24px auto;background:#ffffff;border-radius:12px;padding:28px">
+    <p style="margin:0 0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b7a75">${escapeHtml(input.storeName)}</p>
+    <h1 style="margin:0 0 12px;font-size:20px">${input.heading}</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#3d4b47">${input.message}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>
+    <p style="margin:18px 0 0;font-size:12px;color:#6b7a75">Questions? Reply to ${escapeHtml(input.supportEmail)}.</p>
+  </div>
+</body></html>`;
 }
 
 @Injectable()
@@ -215,20 +261,17 @@ export class NotificationsService implements OnModuleInit {
     const fill = (input: string) =>
       input.replace(/\{\{code\}\}/g, escapeHtml(code)).replace(/\{\{name\}\}/g, escapeHtml(customerName));
 
-    const body = `<!doctype html>
-<html><body style="margin:0;background:#f6f7f5;font-family:Helvetica,Arial,sans-serif;color:#1c2b27">
-  <div style="max-width:520px;margin:24px auto;background:#ffffff;border-radius:12px;padding:28px">
-    <p style="margin:0 0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b7a75">${escapeHtml(storeName)}</p>
-    <h1 style="margin:0 0 12px;font-size:20px">${fill(template.heading)}</h1>
-    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#3d4b47">${fill(template.message)}</p>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <tr><td style="padding:6px 0;color:#6b7a75">Order</td><td style="padding:6px 0;text-align:right">${escapeHtml(code)}</td></tr>
-      <tr><td style="padding:6px 0;color:#6b7a75">Status</td><td style="padding:6px 0;text-align:right">${escapeHtml(order.state)}</td></tr>
-      <tr><td style="padding:6px 0;color:#6b7a75">Total</td><td style="padding:6px 0;text-align:right">${escapeHtml(formatMoney(num(order.total_cents), String(order.currency || 'USD')))}</td></tr>
-    </table>
-    <p style="margin:18px 0 0;font-size:12px;color:#6b7a75">Questions? Reply to ${escapeHtml(supportEmail)}.</p>
-  </div>
-</body></html>`;
+    const body = renderEmail({
+      storeName,
+      supportEmail,
+      heading: fill(template.heading),
+      message: fill(template.message),
+      rows: [
+        ['Order', code],
+        ['Status', String(order.state)],
+        ['Total', formatMoney(num(order.total_cents), String(order.currency || 'USD'))],
+      ],
+    });
 
     const row = await this.db.queryOne<Record<string, unknown>>(
       `INSERT INTO email_outbox (order_id, order_code, recipient, template, subject, body_html, status)
@@ -240,13 +283,97 @@ export class NotificationsService implements OnModuleInit {
     return notificationId;
   }
 
-  /** Simulated transport: an SMTP sender can replace this body later. */
-  async deliver(id: number): Promise<void> {
-    const row = await this.db.queryOne<{ status: string }>(
-      'SELECT status FROM email_outbox WHERE id = $1',
-      [id],
+  /**
+   * Queues a non-order email (administrator invite, password reset, ...).
+   * Returns `null` when the plugin is disabled so settings never break.
+   */
+  async sendTemplate(
+    templateKey: string,
+    recipient: string,
+    variables: Record<string, string>,
+  ): Promise<number | null> {
+    if (!(await this.isEnabled())) return null;
+    const template = ADMIN_TEMPLATES[templateKey];
+    if (!template) throw new BadRequestException(`Unknown email template "${templateKey}"`);
+
+    const store = await this.db.queryOne<{ value: string }>(
+      `SELECT value FROM global_setting WHERE key = 'storeName'`,
     );
+    const support = await this.db.queryOne<{ value: string }>(
+      `SELECT value FROM global_setting WHERE key = 'supportEmail'`,
+    );
+    const storeName = store?.value || 'Arclight Store';
+    const supportEmail = support?.value || 'support@arclight.dev';
+
+    const fill = (input: string) =>
+      input.replace(/\{\{(\w+)\}\}/g, (_match, key: string) =>
+        escapeHtml(variables[key] ?? ''),
+      );
+
+    const body = renderEmail({
+      storeName,
+      supportEmail,
+      heading: fill(template.heading),
+      message: fill(template.message),
+      rows: [['Account', recipient]],
+    });
+
+    const row = await this.db.queryOne<Record<string, unknown>>(
+      `INSERT INTO email_outbox (recipient, template, subject, body_html, status)
+       VALUES ($1, $2, $3, $4, 'queued') RETURNING id`,
+      [recipient, template.key, fill(template.subject), body],
+    );
+    const notificationId = num(row?.id);
+    await this.queue.enqueue(EMAIL_JOB_TYPE, { notificationId });
+    return notificationId;
+  }
+
+  /**
+   * Sends through SMTP when configured, otherwise records the delivery so the
+   * outbox stays inspectable without an external server.
+   */
+  async deliver(id: number): Promise<void> {
+    const row = await this.db.queryOne<{
+      id: number;
+      recipient: string;
+      subject: string;
+      body_html: string;
+      status: string;
+    }>('SELECT id, recipient, subject, body_html, status FROM email_outbox WHERE id = $1', [id]);
     if (!row || row.status === 'sent') return;
+
+    try {
+      if (config.smtp.host) {
+        const transporter = nodemailer.createTransport({
+          host: config.smtp.host,
+          port: config.smtp.port,
+          secure: config.smtp.secure,
+          auth: config.smtp.user
+            ? { user: config.smtp.user, pass: config.smtp.pass }
+            : undefined,
+          connectionTimeout: 10_000,
+          socketTimeout: 20_000,
+        });
+        await transporter.sendMail({
+          from: config.smtp.from,
+          to: row.recipient,
+          replyTo: (await this.plugins.configValues('email-notifications')).replyTo || undefined,
+          subject: row.subject,
+          html: row.body_html,
+        });
+      } else {
+        this.logger.log(`[mail:simulated] ${row.subject} → ${row.recipient}`);
+      }
+    } catch (error) {
+      const message = (error as Error).message.slice(0, 500);
+      await this.db.query(
+        `UPDATE email_outbox SET status = 'failed', error = $2, attempts = attempts + 1 WHERE id = $1`,
+        [id, message],
+      );
+      // Rethrowing lets the durable queue retry with backoff.
+      throw error;
+    }
+
     await this.db.query(
       `UPDATE email_outbox
        SET status = 'sent', error = NULL, attempts = attempts + 1, sent_at = now()

@@ -35,6 +35,15 @@ export const config = {
   jwtSecret,
   /** Demo seeding is opt-in in production and on by default in development. */
   seedDemoData: bool(process.env.SEED_DEMO_DATA, !isProd),
+  /** SMTP transport. When `host` is empty deliveries are simulated in the outbox. */
+  smtp: {
+    host: (process.env.SMTP_HOST || '').trim(),
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: bool(process.env.SMTP_SECURE, false),
+    user: (process.env.SMTP_USER || '').trim(),
+    pass: process.env.SMTP_PASS || '',
+    from: (process.env.SMTP_FROM || 'Arclight Store <no-reply@arclight.dev>').trim(),
+  },
   adminDist: process.env.ADMIN_DIST || path.resolve(__dirname, 'public'),
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000')
     .split(',')

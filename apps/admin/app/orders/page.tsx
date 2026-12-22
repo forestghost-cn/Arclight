@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/shell';
 import { Icon } from '@/components/icons';
@@ -17,6 +17,7 @@ import {
   Pagination,
   SearchInput,
   SectionHeading,
+  Select,
   Table,
   TableSkeleton,
   Td,
@@ -41,7 +42,470 @@ import {
   eventLabel,
   eventAuthor,
 } from '@/lib/format';
-import type { OrderDetail, OrderListResponse, OrderTransition } from '@/lib/types';
+import type {
+  OrderDetail,
+  OrderFormOptions,
+  OrderListResponse,
+  OrderTransition,
+} from '@/lib/types';
+
+function OrderLinesModal({
+  open,
+  order,
+  onClose,
+  onSaved,
+}: {
+  open: boolean;
+  order?: OrderDetail;
+  onClose: () => void;
+  onSaved: (order: OrderDetail) => void;
+}) {
+  const { t } = useI18n();
+  const [options, setOptions] = useState<OrderFormOptions | null>(null);
+  const [lines, setLines] = useState<Array<{ sku: string; quantity: number }>>([
+    { sku: '', quantity: 1 },
+  ]);
+  const [customerId, setCustomerId] = useState('');
+  const [email, setEmail] = useState('');
+  const [shippingCode, setShippingCode] = useState('');
+  const [paymentCode, setPaymentCode] = useState('');
+  const [coupons, setCoupons] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setCustomerId(order?.customerId ? String(order.customerId) : '');
+    setEmail(order?.customerEmail ?? '');
+    setCoupons((order?.couponCodes ?? []).join(', '));
+    setNote('');
+    setLines(
+      order
+        ? order.lines.map((line) => ({ sku: line.sku, quantity: line.quantity }))
+        : [{ sku: '', quantity: 1 }],
+    );
+    api<OrderFormOptions>('/orders/form-options')
+      .then((result) => {
+        setOptions(result);
+        setShippingCode(order?.shippingMethodCode ?? result.shippingMethods[0]?.code ?? '');
+        setPaymentCode(order?.paymentMethodCode ?? result.paymentMethods[0]?.code ?? '');
+      })
+      .catch((cause) => setError((cause as Error).message));
+  }, [open, order]);
+
+  const variants = options?.variants ?? [];
+  const estimated = lines.reduce((sum, line) => {
+    const variant = variants.find((item) => item.sku === line.sku);
+    return sum + (variant ? variant.priceCents * (Number(line.quantity) || 0) : 0);
+  }, 0);
+
+  async function submit() {
+    const payloadLines = lines
+      .filter((line) => line.sku)
+      .map((line) => ({ sku: line.sku, quantity: Number(line.quantity) || 0 }));
+    if (payloadLines.length === 0) {
+      setError(t('Add at least one line item'));
+      return;
+    }
+    if (!customerId && !email.trim()) {
+      setError(t('Select a customer or enter an email address'));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const body = {
+        customerId: customerId ? Number(customerId) : undefined,
+        customerEmail: customerId ? undefined : email.trim(),
+        lines: payloadLines,
+        shippingMethodCode: shippingCode || undefined,
+        paymentMethodCode: paymentCode || undefined,
+        couponCodes: coupons
+          .split(',')
+          .map((code) => code.trim())
+          .filter(Boolean),
+        note: note.trim() || undefined,
+      };
+      const result = order
+        ? await api<OrderDetail>(`/orders/${order.id}/lines`, {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+          })
+        : await api<OrderDetail>('/orders', { method: 'POST', body: JSON.stringify(body) });
+      onSaved(result);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={order ? t('Edit line items') : t('New order')}
+      description={
+        order
+          ? t('Totals and promotions are recalculated when the lines change.')
+          : t('Prices, shipping and promotions are calculated on the server.')
+      }
+      size="lg"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button variant="primary" loading={busy} onClick={submit}>
+            {order ? t('Save lines') : t('Create order')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error ? (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Customer')}>
+            <Select
+              value={customerId}
+              disabled={Boolean(order)}
+              onChange={(event) => setCustomerId(event.target.value)}
+            >
+              <option value="">{t('New customer by email')}</option>
+              {(options?.customers ?? []).map((customer) => (
+                <option key={customer.id} value={customer.id}>
+                  {customer.name} · {customer.email}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label={t('Email')}
+            hint={customerId ? t('Taken from the selected customer') : undefined}
+          >
+            <Input
+              type="email"
+              value={email}
+              disabled={Boolean(customerId) || Boolean(order)}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-[12px] font-medium text-ink-soft">{t('Line items')}</p>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="plus"
+              onClick={() => setLines((current) => [...current, { sku: '', quantity: 1 }])}
+            >
+              {t('Add line')}
+            </Button>
+          </div>
+          <div className="space-y-2">
+            {lines.map((line, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <Select
+                  value={line.sku}
+                  onChange={(event) =>
+                    setLines((current) =>
+                      current.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, sku: event.target.value } : item,
+                      ),
+                    )
+                  }
+                  className="min-w-0 flex-1"
+                >
+                  <option value="">{t('Select a variant')}</option>
+                  {variants.map((variant) => (
+                    <option key={variant.sku} value={variant.sku}>
+                      {variant.name} · {variant.sku} · {money(variant.priceCents)}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  type="number"
+                  min="1"
+                  value={line.quantity}
+                  onChange={(event) =>
+                    setLines((current) =>
+                      current.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, quantity: Number(event.target.value) || 1 }
+                          : item,
+                      ),
+                    )
+                  }
+                  className="w-20"
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="trash"
+                  className="text-rose-600 hover:bg-rose-50"
+                  disabled={lines.length === 1}
+                  onClick={() => setLines((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                >
+                  <span className="sr-only">{t('Remove line')}</span>
+                </Button>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-right text-[11.5px] text-muted">
+            {t('Estimated subtotal')}: <span className="font-medium tabular-nums text-ink">{money(estimated)}</span>
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Shipping method')}>
+            <Select
+              value={shippingCode}
+              disabled={Boolean(order)}
+              onChange={(event) => setShippingCode(event.target.value)}
+            >
+              <option value="">{t('No shipping')}</option>
+              {(options?.shippingMethods ?? []).map((method) => (
+                <option key={method.code} value={method.code}>
+                  {method.name} · {money(method.rateCents)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('Payment method')}>
+            <Select
+              value={paymentCode}
+              disabled={Boolean(order)}
+              onChange={(event) => setPaymentCode(event.target.value)}
+            >
+              <option value="">{t('None')}</option>
+              {(options?.paymentMethods ?? []).map((method) => (
+                <option key={method.code} value={method.code}>
+                  {method.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+
+        <Field
+          label={t('Coupon codes')}
+          hint={t('Comma separated. Automatic promotions apply without a code.')}
+        >
+          <Input value={coupons} onChange={(event) => setCoupons(event.target.value)} placeholder="WELCOME10" />
+        </Field>
+
+        <Field label={t('Note (optional)')}>
+          <Textarea value={note} onChange={(event) => setNote(event.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function FulfillModal({
+  order,
+  open,
+  onClose,
+  onDone,
+}: {
+  order: OrderDetail;
+  open: boolean;
+  onClose: () => void;
+  onDone: (order: OrderDetail) => void;
+}) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const remaining = order.lines.filter((line) => line.quantity - line.fulfilledQuantity > 0);
+  const [quantities, setQuantities] = useState<Record<number, number>>({});
+  const [carrier, setCarrier] = useState('');
+  const [trackingNumber, setTracking] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuantities(
+      Object.fromEntries(
+        remaining.map((line) => [line.id, line.quantity - line.fulfilledQuantity]),
+      ),
+    );
+    setCarrier('');
+    setTracking('');
+  }, [open, order.id]);
+
+  async function submit() {
+    setBusy(true);
+    try {
+      const result = await api<OrderDetail>(`/orders/${order.id}/fulfillments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          lines: Object.entries(quantities)
+            .map(([lineId, quantity]) => ({ lineId: Number(lineId), quantity: Number(quantity) }))
+            .filter((line) => line.quantity > 0),
+          carrier: carrier.trim() || undefined,
+          trackingNumber: trackingNumber.trim() || undefined,
+        }),
+      });
+      toast(t('Fulfilment created'), 'success', order.code);
+      onDone(result);
+    } catch (cause) {
+      toast(t('Could not create the fulfilment'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('Fulfil items')}
+      description={t('Choose how many items leave the warehouse now.')}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button variant="primary" loading={busy} onClick={submit}>
+            {t('Create fulfilment')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {remaining.map((line) => (
+          <div key={line.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12.5px] text-ink">{line.name}</p>
+              <p className="text-[10.5px] text-faint">
+                {line.sku} · {t('{count} remaining', { count: line.quantity - line.fulfilledQuantity })}
+              </p>
+            </div>
+            <Input
+              type="number"
+              min="0"
+              max={line.quantity - line.fulfilledQuantity}
+              value={quantities[line.id] ?? 0}
+              onChange={(event) =>
+                setQuantities((current) => ({ ...current, [line.id]: Number(event.target.value) || 0 }))
+              }
+              className="w-20"
+            />
+          </div>
+        ))}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Carrier')}>
+            <Input value={carrier} onChange={(event) => setCarrier(event.target.value)} placeholder="DHL" />
+          </Field>
+          <Field label={t('Tracking number')}>
+            <Input
+              value={trackingNumber}
+              onChange={(event) => setTracking(event.target.value)}
+              placeholder="JD014600006281230873"
+            />
+          </Field>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function RefundModal({
+  order,
+  open,
+  onClose,
+  onDone,
+}: {
+  order: OrderDetail;
+  open: boolean;
+  onClose: () => void;
+  onDone: (order: OrderDetail) => void;
+}) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const refunded = order.refunds
+    .filter((refund) => ['Pending', 'Refunded'].includes(refund.state))
+    .reduce((sum, refund) => sum + refund.amountCents, 0);
+  const refundable = Math.max(0, order.totalCents - refunded);
+  const [amount, setAmount] = useState(refundable / 100);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setAmount(refundable / 100);
+    setReason('');
+  }, [open, refundable]);
+
+  async function submit() {
+    setBusy(true);
+    try {
+      const result = await api<OrderDetail>(`/orders/${order.id}/refunds`, {
+        method: 'POST',
+        body: JSON.stringify({
+          amountCents: Math.round(amount * 100),
+          reason: reason.trim() || undefined,
+        }),
+      });
+      toast(t('Refund recorded'), 'success', order.code);
+      onDone(result);
+    } catch (cause) {
+      toast(t('Could not record the refund'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t('Record a refund')}
+      description={t('{amount} can still be refunded on this order.', {
+        amount: money(refundable, order.currency),
+      })}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={amount <= 0 || amount * 100 > refundable}
+            onClick={submit}
+          >
+            {t('Record refund')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label={t('Amount')} hint={`${order.currency} · ${t('up to {amount}', { amount: money(refundable, order.currency) })}`}>
+          <Input
+            type="number"
+            min="0"
+            step="0.01"
+            value={amount}
+            onChange={(event) => setAmount(Number(event.target.value) || 0)}
+          />
+        </Field>
+        <Field label={t('Reason (optional)')}>
+          <Textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
 
 function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const { data, loading, error, refetch } = useApi<OrderDetail>(`/orders/${id}`);
@@ -50,6 +514,35 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const [transition, setTransition] = useState<OrderTransition | null>(null);
   const [note, setNote] = useState('');
   const [applying, setApplying] = useState(false);
+  const [linesOpen, setLinesOpen] = useState(false);
+  const [fulfilling, setFulfilling] = useState(false);
+  const [refunding, setRefunding] = useState(false);
+
+  async function markDelivered(fulfillmentId: number) {
+    try {
+      await api(`/orders/${id}/fulfillments/${fulfillmentId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'Delivered' }),
+      });
+      toast(t('Order updated'), 'success');
+      refetch();
+    } catch (cause) {
+      toast(t('Could not update the fulfilment'), 'error', (cause as Error).message);
+    }
+  }
+
+  async function markRefunded(refundId: number) {
+    try {
+      await api(`/orders/${id}/refunds/${refundId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'Refunded' }),
+      });
+      toast(t('Refund recorded'), 'success');
+      refetch();
+    } catch (cause) {
+      toast(t('Could not update the refund'), 'error', (cause as Error).message);
+    }
+  }
 
   async function applyTransition() {
     if (!transition) return;
@@ -131,6 +624,22 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {['Draft', 'ArrangingPayment'].includes(data.state) ? (
+            <Button variant="secondary" icon="edit" onClick={() => setLinesOpen(true)}>
+              {t('Edit lines')}
+            </Button>
+          ) : null}
+          {data.paymentState === 'Settled' &&
+          data.lines.some((line) => line.quantity > line.fulfilledQuantity) ? (
+            <Button variant="secondary" icon="truck" onClick={() => setFulfilling(true)}>
+              {t('Fulfil items')}
+            </Button>
+          ) : null}
+          {['Settled', 'Refunded'].includes(data.paymentState) ? (
+            <Button variant="secondary" icon="wallet" onClick={() => setRefunding(true)}>
+              {t('Refund')}
+            </Button>
+          ) : null}
           {data.transitions.map((item) => (
             <Button
               key={item.id}
@@ -232,6 +741,14 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                   <span>{t('Subtotal')}</span>
                   <span className="tabular-nums text-ink-soft">{money(data.subtotalCents, data.currency)}</span>
                 </div>
+                {data.discountCents > 0 ? (
+                  <div className="flex justify-between text-muted">
+                    <span>{t('Discount')}</span>
+                    <span className="tabular-nums text-emerald-700">
+                      −{money(data.discountCents, data.currency)}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between text-muted">
                   <span>{t('Shipping')}</span>
                   <span className="tabular-nums text-ink-soft">{money(data.shippingCents, data.currency)}</span>
@@ -244,6 +761,21 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                   <span>{t('Total')}</span>
                   <span className="tabular-nums">{money(data.totalCents, data.currency)}</span>
                 </div>
+                {data.promotions.length > 0 ? (
+                  <div className="space-y-1 border-t border-line pt-2 text-[11px] text-muted">
+                    {data.promotions.map((promotion) => (
+                      <div key={promotion.id} className="flex justify-between gap-2">
+                        <span className="truncate">
+                          {promotion.code} · {promotion.name}
+                        </span>
+                        <span className="tabular-nums">
+                          −{money(promotion.discountCents, data.currency)}
+                          {promotion.reversedAt ? ` · ${t('reversed')}` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
           </Card>
@@ -333,8 +865,117 @@ function OrderDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               </div>
             </div>
           </Card>
+
+          <Card>
+            <SectionHeading
+              title={t('Fulfilments')}
+              description={t('{count} shipments', { count: data.fulfillments.length })}
+            />
+            <div className="space-y-2 px-5 pb-4">
+              {data.fulfillments.length === 0 ? (
+                <p className="text-[12px] text-muted">{t('Nothing shipped yet')}</p>
+              ) : (
+                data.fulfillments.map((fulfillment) => (
+                  <div key={fulfillment.id} className="rounded-lg border border-line px-3 py-2 text-[11.5px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-ink-soft">{fulfillment.code}</span>
+                      <Badge tone={fulfillment.state === 'Delivered' ? 'green' : 'violet'}>
+                        {t(fulfillment.state)}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-faint">
+                      {fulfillment.lines.map((line) => `${line.sku} × ${line.quantity}`).join(', ')}
+                    </p>
+                    {fulfillment.trackingNumber ? (
+                      <p className="text-faint">
+                        {fulfillment.carrier ?? t('Carrier')} · {fulfillment.trackingNumber}
+                      </p>
+                    ) : null}
+                    {fulfillment.state !== 'Delivered' ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1 h-6 px-1 text-[11px]"
+                        onClick={() => markDelivered(fulfillment.id)}
+                      >
+                        {t('Mark delivered')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          <Card>
+            <SectionHeading
+              title={t('Refunds')}
+              description={t('{count} refund records', { count: data.refunds.length })}
+            />
+            <div className="space-y-2 px-5 pb-4">
+              {data.refunds.length === 0 ? (
+                <p className="text-[12px] text-muted">{t('No refunds recorded')}</p>
+              ) : (
+                data.refunds.map((refund) => (
+                  <div key={refund.id} className="rounded-lg border border-line px-3 py-2 text-[11.5px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium tabular-nums text-ink">
+                        {money(refund.amountCents, data.currency)}
+                      </span>
+                      <Badge tone={refund.state === 'Refunded' ? 'green' : 'amber'}>
+                        {t(refund.state)}
+                      </Badge>
+                    </div>
+                    {refund.reason ? <p className="mt-1 text-faint">{refund.reason}</p> : null}
+                    {refund.state === 'Pending' ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1 h-6 px-1 text-[11px]"
+                        onClick={() => markRefunded(refund.id)}
+                      >
+                        {t('Mark refunded')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
         </div>
       </div>
+
+      <OrderLinesModal
+        open={linesOpen}
+        order={data}
+        onClose={() => setLinesOpen(false)}
+        onSaved={() => {
+          setLinesOpen(false);
+          refetch();
+        }}
+      />
+      {fulfilling ? (
+        <FulfillModal
+          order={data}
+          open
+          onClose={() => setFulfilling(false)}
+          onDone={() => {
+            setFulfilling(false);
+            refetch();
+          }}
+        />
+      ) : null}
+      {refunding ? (
+        <RefundModal
+          order={data}
+          open
+          onClose={() => setRefunding(false)}
+          onDone={() => {
+            setRefunding(false);
+            refetch();
+          }}
+        />
+      ) : null}
 
       <Modal
         open={Boolean(transition)}
@@ -388,6 +1029,7 @@ function OrdersContent() {
   const debouncedSearch = useDebounced(search, 300);
   const [state, setState] = useState('');
   const [page, setPage] = useState(1);
+  const [creating, setCreating] = useState(false);
 
   const query = new URLSearchParams();
   if (debouncedSearch.trim()) query.set('search', debouncedSearch.trim());
@@ -420,9 +1062,14 @@ function OrdersContent() {
         description={t('Track and progress every order through the pipeline.')}
         meta={<Badge tone="gray">{t('{count} orders', { count: totalOrders })}</Badge>}
         actions={
-          <Button variant="secondary" icon="refresh" onClick={refetch}>
-            {t('Refresh')}
-          </Button>
+          <>
+            <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+              {t('New order')}
+            </Button>
+            <Button variant="secondary" icon="refresh" onClick={refetch}>
+              {t('Refresh')}
+            </Button>
+          </>
         }
       />
 
@@ -555,6 +1202,16 @@ function OrdersContent() {
           </>
         )}
       </Card>
+
+      <OrderLinesModal
+        open={creating}
+        onClose={() => setCreating(false)}
+        onSaved={(order) => {
+          setCreating(false);
+          refetch();
+          router.push(`/orders/?id=${order.id}`);
+        }}
+      />
     </div>
   );
 }

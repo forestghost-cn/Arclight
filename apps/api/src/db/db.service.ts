@@ -3,7 +3,7 @@ import { Pool } from 'pg';
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs';
 import { config } from '../config';
-import { SCHEMA_SQL } from './schema';
+import { MIGRATIONS } from './migrations';
 import { seedDemoData, seedReferenceData } from './seed';
 
 export type DbDriver = 'postgres' | 'pglite';
@@ -19,7 +19,21 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
 
   driver: DbDriver = 'pglite';
 
+  /** Resolved once the schema is migrated; other modules wait on this. */
+  private readyPromise: Promise<void> | null = null;
+  private readonly slowQueryMs = Number(process.env.SLOW_QUERY_MS || 400);
+
   async onModuleInit(): Promise<void> {
+    this.readyPromise = this.bootstrap();
+    await this.readyPromise;
+  }
+
+  /** Lets the queue and other late starters wait for migrations to finish. */
+  async ready(): Promise<void> {
+    if (this.readyPromise) await this.readyPromise;
+  }
+
+  private async bootstrap(): Promise<void> {
     if (config.databaseUrl) {
       const sslMode = /[?&]sslmode=(require|verify-ca|verify-full)/.exec(config.databaseUrl)?.[1];
       this.pool = new Pool({
@@ -40,7 +54,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`Embedded PGlite ready at ${config.pgliteDir}`);
     }
 
-    await this.applySchema();
+    await this.migrate();
     if (config.seedDemoData) {
       // Seed after the HTTP listener is up: a cold embedded database can take
       // longer than the platform health-check window to fill with demo data.
@@ -57,21 +71,91 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Demo data ready in ${Date.now() - started}ms`);
   }
 
-  private async applySchema(): Promise<void> {
-    // PGlite uses prepared statements and rejects multi-command strings, so apply
-    // the schema statement by statement (idempotent thanks to IF NOT EXISTS).
-    const statements = SCHEMA_SQL.split(';')
-      .map((statement) => statement.trim())
-      .filter(Boolean);
-    for (const statement of statements) {
-      await this.query(statement);
+  /**
+   * Applies every registered migration that has no row in `schema_migration`.
+   * A database created before migration tracking is stamped with the baseline
+   * instead of being replayed, so existing installs keep booting untouched.
+   */
+  private async migrate(): Promise<void> {
+    await this.exec(`CREATE TABLE IF NOT EXISTS schema_migration (
+      version text PRIMARY KEY,
+      name text NOT NULL,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    )`);
+
+    const appliedRows = await this.query<{ version: string }>('SELECT version FROM schema_migration');
+    const applied = new Set(appliedRows.map((row) => row.version));
+    const baseline = MIGRATIONS[0];
+
+    if (applied.size === 0 && baseline) {
+      const legacy = await this.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'admin_user'`,
+      );
+      if (legacy.length > 0) {
+        await this.query(
+          `INSERT INTO schema_migration (version, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [baseline.version, baseline.name],
+        );
+        applied.add(baseline.version);
+        this.logger.log(`Existing database stamped with baseline ${baseline.version}`);
+      }
     }
+
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      const started = Date.now();
+      await this.exec(migration.sql);
+      await this.query(
+        `INSERT INTO schema_migration (version, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [migration.version, migration.name],
+      );
+      this.logger.log(
+        `Applied migration ${migration.version}_${migration.name} in ${Date.now() - started}ms`,
+      );
+    }
+  }
+
+  async migrations(): Promise<Array<{ version: string; name: string; appliedAt: string | null }>> {
+    const rows = await this.query<{ version: string; name: string; applied_at: Date | string }>(
+      'SELECT version, name, applied_at FROM schema_migration ORDER BY version ASC',
+    );
+    return rows.map((row) => ({
+      version: row.version,
+      name: row.name,
+      appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
+    }));
+  }
+
+  /**
+   * Runs a SQL script that may contain several statements. PGlite rejects
+   * multi-command strings in `query`, so migrations use `exec` instead.
+   */
+  async exec(sql: string): Promise<void> {
+    if (this.pool) {
+      await this.pool.query(sql);
+      return;
+    }
+    if (!this.pglite) throw new Error('Database is not initialised');
+    await this.pglite.exec(sql);
   }
 
   async query<T = Record<string, unknown>>(
     sql: string,
     params: unknown[] = [],
   ): Promise<T[]> {
+    const started = Date.now();
+    try {
+      return await this.runQuery<T>(sql, params);
+    } finally {
+      const elapsed = Date.now() - started;
+      if (elapsed >= this.slowQueryMs) {
+        this.logger.warn(`Slow query ${elapsed}ms: ${sql.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
+      }
+    }
+  }
+
+  private async runQuery<T>(sql: string, params: unknown[]): Promise<T[]> {
     if (this.pool) {
       const result = await this.pool.query(sql, params as never[]);
       return result.rows as T[];
