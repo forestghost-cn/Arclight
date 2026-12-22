@@ -149,6 +149,14 @@ export class ChannelsService {
     };
   }
 
+  private normalizeLanguage(value: string): string {
+    const language = String(value ?? '').trim().toLowerCase();
+    if (language !== 'en' && language !== 'zh') {
+      throw new BadRequestException('A channel language must be "en" or "zh"');
+    }
+    return language;
+  }
+
   async create(dto: ChannelInput) {
     const code = String(dto.code ?? '').trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]*$/.test(code)) {
@@ -156,6 +164,7 @@ export class ChannelsService {
     }
     const name = String(dto.name ?? '').trim();
     if (!name) throw new BadRequestException('A channel name is required');
+    const defaultLanguage = this.normalizeLanguage(dto.defaultLanguage ?? 'en');
     const duplicate = await this.db.queryOne('SELECT id FROM channel WHERE lower(code) = $1', [code]);
     if (duplicate) throw new ConflictException(`A channel with code "${code}" already exists`);
 
@@ -166,7 +175,7 @@ export class ChannelsService {
         code,
         name,
         String(dto.currency ?? 'USD').toUpperCase(),
-        String(dto.defaultLanguage ?? 'en').toLowerCase(),
+        defaultLanguage,
         dto.taxIncluded ?? false,
         dto.supportEmail ?? null,
         dto.description ?? '',
@@ -189,7 +198,9 @@ export class ChannelsService {
     };
     if (dto.name !== undefined) assign('name', dto.name);
     if (dto.currency !== undefined) assign('currency', dto.currency.toUpperCase());
-    if (dto.defaultLanguage !== undefined) assign('default_language', dto.defaultLanguage);
+    if (dto.defaultLanguage !== undefined) {
+      assign('default_language', this.normalizeLanguage(dto.defaultLanguage));
+    }
     if (dto.taxIncluded !== undefined) assign('tax_included', dto.taxIncluded);
     if (dto.supportEmail !== undefined) assign('support_email', dto.supportEmail);
     if (dto.description !== undefined) assign('description', dto.description);

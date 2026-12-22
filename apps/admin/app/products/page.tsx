@@ -279,13 +279,13 @@ function ProductDetailView({
   const [translationBusy, setTranslationBusy] = useState(false);
 
   const defaultLanguage = data?.defaultLanguage ?? 'en';
-  const translationLanguages = ['zh', 'de', 'fr'].filter((language) => language !== defaultLanguage);
+  const translationLanguages = ['zh', 'en'].filter((language) => language !== defaultLanguage);
   const hasTranslation = (language: string) =>
     Boolean(data?.translations?.some((item) => item.language === language));
 
   useEffect(() => {
     if (!data) return;
-    const options = ['zh', 'de', 'fr'].filter((language) => language !== data.defaultLanguage);
+    const options = ['zh', 'en'].filter((language) => language !== data.defaultLanguage);
     setTranslationLanguage((current) => (options.includes(current) ? current : options[0]));
   }, [data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 

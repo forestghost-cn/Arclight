@@ -15,8 +15,8 @@ export class FacetsService {
 
   private normalizeLanguage(value: string): string {
     const language = String(value ?? '').trim().toLowerCase();
-    if (!/^[a-z]{2}(-[a-z]{2})?$/.test(language)) {
-      throw new BadRequestException('A language must be a code such as "de" or "pt-br"');
+    if (language !== 'en' && language !== 'zh') {
+      throw new BadRequestException('Content languages are limited to "en" and "zh"');
     }
     return language;
   }

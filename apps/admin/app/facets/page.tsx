@@ -48,7 +48,7 @@ export default function FacetsPage() {
   const [translation, setTranslation] = useState({ name: '', description: '', slug: '' });
   const [translationBusy, setTranslationBusy] = useState(false);
 
-  const translationLanguages = ['zh', 'de', 'fr'];
+  const translationLanguages = ['zh', 'en'];
   const hasTranslation = (language: string) =>
     Boolean(editing?.translations?.some((item) => item.language === language));
 

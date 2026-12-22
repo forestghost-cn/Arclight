@@ -106,7 +106,7 @@ openssl rand -hex 32
   - **变体**：逐行维护名称、SKU、价格、库存与启用；至少保留一个变体。
   - **属性（Facets）**：勾选属性值，用于前台筛选。
   - **自定义字段**：按设置页定义动态生成表单，与商品一起保存；公开字段会出现在只读接口中。
-  - **Translations**：选择 ZH / DE / FR 维护译文，未填字段回退默认语言。
+  - **Translations**：选择 ZH / EN 维护译文，未填字段回退默认语言。
   - **媒体**：从资源库选择图片作为商品主图。
 - 集合是**多对多**关系：一个商品可同时属于多个集合，列表中会显示全部集合标签；`product.collection_id` 仅保留第一个集合以兼容旧数据。
 - 保存失败时错误会以 toast 展示（SKU 重复会提示唯一性冲突）。
@@ -363,7 +363,7 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 ### 3.18 多语言内容（Translations）
 
 - 商品、集合与属性支持人工译文，表结构分别为 `product_translation`、`collection_translation`、`facet_translation`，以 `(实体 id, language)` 唯一。
-- 商品详情新增「Translations」标签，选择 ZH / DE / FR 后填写名称、slug 与描述并保存；集合与属性的编辑弹窗内也有相同的翻译区域。
+- 商品详情新增「Translations」标签，选择 ZH / EN 后填写名称、slug 与描述并保存；集合与属性的编辑弹窗内也有相同的翻译区域。内容语言固定为 `en` 与 `zh`，其他语言代码会被接口拒绝（400）。
 - 读取接口传 `?language=de`（或调用方使用的语言）时返回对应译文；缺失的字段逐项回退到渠道默认语言的基础内容，因此默认语言行为与之前完全一致。
 - 商品搜索会同时匹配基础名称与当前语言译文；同一语言下的 slug 唯一，重复会返回 409。
 - 订单与客户不做翻译，订单行保存的是下单时的名称快照。

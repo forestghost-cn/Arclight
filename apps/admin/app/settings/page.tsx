@@ -580,8 +580,6 @@ function ChannelsTab() {
               <Select value={defaultLanguage} onChange={(event) => setDefaultLanguage(event.target.value)}>
                 <option value="en">English</option>
                 <option value="zh">中文</option>
-                <option value="de">Deutsch</option>
-                <option value="fr">Français</option>
               </Select>
             </Field>
           </div>
@@ -1302,8 +1300,7 @@ function GlobalSettingsForm({ initial, keyCount }: { initial: Record<string, str
             <Field label={t('Default language')}>
               <Select value={defaultLanguage} onChange={(event) => setDefaultLanguage(event.target.value)}>
                 <option value="en">{t('English')}</option>
-                <option value="de">{t('German')}</option>
-                <option value="fr">{t('French')}</option>
+                <option value="zh">{t('Chinese')}</option>
               </Select>
             </Field>
             <Field label={t('Order code prefix')} hint={t('e.g. ARC-10421')}>
