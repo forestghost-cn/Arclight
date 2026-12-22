@@ -48,6 +48,7 @@ const DOMAIN_ROUTES: Array<[RegExp, string]> = [
   [/^\/api\/users/, 'settings'],
   [/^\/api\/roles/, 'settings'],
   [/^\/api\/channels/, 'settings'],
+  [/^\/api\/custom-fields/, 'settings'],
   [/^\/api\/global-settings/, 'settings'],
   [/^\/api\/system/, 'settings'],
   [/^\/api\/webhooks/, 'settings'],

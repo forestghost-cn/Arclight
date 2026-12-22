@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/shell';
 import { Icon } from '@/components/icons';
@@ -24,16 +24,48 @@ import {
   Td,
   Th,
 } from '@/components/ui';
+import { CustomFieldInputs } from '@/components/custom-fields';
 import { api, useApi, useDebounced } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
 import { formatDate, money, relativeTime, stateLabel, stateTone } from '@/lib/format';
-import type { CustomerDetail, CustomerListItem, Paginated } from '@/lib/types';
+import type {
+  CustomFieldDef,
+  CustomFieldValues,
+  CustomerDetail,
+  CustomerListItem,
+  Paginated,
+} from '@/lib/types';
 
 function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
-  const { data, loading, error } = useApi<CustomerDetail>(`/customers/${id}`);
+  const { data, loading, error, refetch } = useApi<CustomerDetail>(`/customers/${id}`);
+  const { data: fieldData } = useApi<{ items: CustomFieldDef[] }>('/custom-fields?entity=customer');
   const { t } = useI18n();
+  const { toast } = useToast();
   const router = useRouter();
+  const customFieldDefs = fieldData?.items ?? [];
+  const [customValues, setCustomValues] = useState<CustomFieldValues>({});
+  const [customBusy, setCustomBusy] = useState(false);
+
+  useEffect(() => {
+    setCustomValues({ ...(data?.customFields ?? {}) });
+  }, [data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function saveCustomFields() {
+    setCustomBusy(true);
+    try {
+      await api(`/customers/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ customFields: customValues }),
+      });
+      toast(t('Customer saved'), 'success', data?.name);
+      refetch();
+    } catch (cause) {
+      toast(t('Could not save customer'), 'error', (cause as Error).message);
+    } finally {
+      setCustomBusy(false);
+    }
+  }
 
   return (
     <Drawer
@@ -105,6 +137,26 @@ function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                 ))}
               </div>
             )}
+          </div>
+
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+                {t('Custom fields')}
+              </p>
+              {customFieldDefs.length > 0 ? (
+                <Button size="sm" variant="secondary" loading={customBusy} onClick={saveCustomFields}>
+                  {t('Save')}
+                </Button>
+              ) : null}
+            </div>
+            <CustomFieldInputs
+              definitions={customFieldDefs}
+              values={customValues}
+              onChange={(key, value) =>
+                setCustomValues((current) => ({ ...current, [key]: value }))
+              }
+            />
           </div>
 
           <div>

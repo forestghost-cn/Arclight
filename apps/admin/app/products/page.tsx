@@ -5,6 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/shell';
 import { Icon } from '@/components/icons';
+import { CustomFieldInputs } from '@/components/custom-fields';
 import {
   Badge,
   Button,
@@ -33,7 +34,16 @@ import { api, useApi, useDebounced } from '@/lib/api';
 import { useToast } from '@/lib/toast';
 import { useI18n } from '@/lib/i18n';
 import { cn, formatDate, money } from '@/lib/format';
-import type { Collection, Facet, Paginated, ProductDetail, ProductListItem, Variant } from '@/lib/types';
+import type {
+  Collection,
+  CustomFieldDef,
+  CustomFieldValues,
+  Facet,
+  Paginated,
+  ProductDetail,
+  ProductListItem,
+  Variant,
+} from '@/lib/types';
 
 function makeSku(name: string, index: number): string {
   const base = name
@@ -238,6 +248,7 @@ interface ProductForm {
   collectionIds: number[];
   variants: Variant[];
   facetValueIds: number[];
+  customFields: CustomFieldValues;
 }
 
 function ProductDetailView({
@@ -254,6 +265,8 @@ function ProductDetailView({
   onChanged: () => void;
 }) {
   const { data, loading, error, refetch } = useApi<ProductDetail>(`/products/${id}`);
+  const { data: fieldData } = useApi<{ items: CustomFieldDef[] }>('/custom-fields?entity=product');
+  const customFieldDefs = fieldData?.items ?? [];
   const { toast } = useToast();
   const { t } = useI18n();
   const [form, setForm] = useState<ProductForm | null>(null);
@@ -301,6 +314,7 @@ function ProductDetailView({
             : [],
       variants: data.variants.map((variant) => ({ ...variant })),
       facetValueIds: [...data.facetValueIds],
+      customFields: { ...(data.customFields ?? {}) },
     });
   }, [data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -341,6 +355,7 @@ function ProductDetailView({
           collectionIds: form.collectionIds,
           variants: form.variants,
           facetValueIds: form.facetValueIds,
+          customFields: form.customFields,
         }),
       });
       toast(t('Product saved'), 'success', form.name);
@@ -466,6 +481,7 @@ function ProductDetailView({
               { id: 'details', label: t('Details') },
               { id: 'variants', label: t('Variants'), count: form.variants.length },
               { id: 'facets', label: t('Facets'), count: form.facetValueIds.length },
+              { id: 'custom-fields', label: t('Custom fields'), count: customFieldDefs.length },
               { id: 'translations', label: t('Translations'), count: data.translations?.length ?? 0 },
               { id: 'media', label: t('Media') },
             ]}
@@ -742,6 +758,21 @@ function ProductDetailView({
                 ))}
               </div>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'custom-fields' ? (
+          <div className="space-y-4 p-5">
+            <p className="text-[12px] text-muted">
+              {t('Custom fields are saved together with the product. Public fields are exposed by the read API.')}
+            </p>
+            <CustomFieldInputs
+              definitions={customFieldDefs}
+              values={form.customFields}
+              onChange={(key, value) =>
+                patchForm({ customFields: { ...form.customFields, [key]: value } })
+              }
+            />
           </div>
         ) : null}
 

@@ -33,6 +33,9 @@ import type {
   AdminUser,
   ApiKey,
   Channel,
+  CustomFieldDef,
+  CustomFieldEntity,
+  CustomFieldType,
   GlobalSettingsResponse,
   RoleInfo,
   SystemStatus,
@@ -1396,6 +1399,315 @@ function GlobalSettingsTab() {
   return <GlobalSettingsForm initial={data.settings} keyCount={data.items.length} />;
 }
 
+const CUSTOM_FIELD_TYPES: Array<{ value: CustomFieldType; label: string }> = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'boolean', label: 'Boolean' },
+  { value: 'select', label: 'Select' },
+];
+
+function CustomFieldsTab() {
+  const { toast } = useToast();
+  const { t } = useI18n();
+  const [entity, setEntity] = useState<CustomFieldEntity>('product');
+  const { data, loading, error, refetch } = useApi<{ items: CustomFieldDef[] }>(
+    `/custom-fields?entity=${entity}`,
+  );
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<CustomFieldDef | null>(null);
+  const [deleting, setDeleting] = useState<CustomFieldDef | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    key: '',
+    label: '',
+    type: 'text' as CustomFieldType,
+    required: false,
+    isPublic: false,
+    options: '',
+  });
+
+  function openCreate() {
+    setEditing(null);
+    setForm({ key: '', label: '', type: 'text', required: false, isPublic: false, options: '' });
+    setCreating(true);
+  }
+
+  function openEdit(definition: CustomFieldDef) {
+    setEditing(definition);
+    setForm({
+      key: definition.key,
+      label: definition.label,
+      type: definition.type,
+      required: definition.required,
+      isPublic: definition.public,
+      options: definition.options.join('\n'),
+    });
+  }
+
+  async function save() {
+    setBusy(true);
+    const options = form.options
+      .split(/[\n,]/)
+      .map((option) => option.trim())
+      .filter(Boolean);
+    try {
+      if (editing) {
+        await api(`/custom-fields/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            label: form.label,
+            type: form.type,
+            required: form.required,
+            isPublic: form.isPublic,
+            options,
+          }),
+        });
+        toast(t('Field updated'), 'success', form.label);
+        setEditing(null);
+      } else {
+        await api('/custom-fields', {
+          method: 'POST',
+          body: JSON.stringify({
+            entity,
+            key: form.key,
+            label: form.label,
+            type: form.type,
+            required: form.required,
+            isPublic: form.isPublic,
+            options,
+          }),
+        });
+        toast(t('Field created'), 'success', form.label);
+        setCreating(false);
+      }
+      refetch();
+    } catch (cause) {
+      toast(t('Could not save field'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api(`/custom-fields/${deleting.id}`, { method: 'DELETE' });
+      toast(t('Field deleted'), 'success', deleting.label);
+      setDeleting(null);
+      refetch();
+    } catch (cause) {
+      toast(t('Could not delete field'), 'error', (cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const items = data?.items ?? [];
+  const modalOpen = creating || Boolean(editing);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex gap-1.5">
+          {(['product', 'customer'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setEntity(value)}
+              className={`rounded-lg border px-3 py-1.5 text-[12px] transition ${
+                entity === value
+                  ? 'border-brand-300 bg-brand-50 font-medium text-brand-800'
+                  : 'border-line bg-white text-ink-soft hover:border-line-strong'
+              }`}
+            >
+              {value === 'product' ? t('Product fields') : t('Customer fields')}
+            </button>
+          ))}
+        </div>
+        <Button variant="primary" icon="plus" onClick={openCreate}>
+          {t('New field')}
+        </Button>
+      </div>
+
+      <p className="rounded-lg border border-line bg-canvas/50 px-3 py-2 text-[11.5px] leading-5 text-muted">
+        {t(
+          'Custom fields store extra product or customer metadata. Use facets instead when the value should be filterable in the catalogue.',
+        )}
+      </p>
+
+      {error ? (
+        <Card>
+          <ErrorState message={error} onRetry={refetch} />
+        </Card>
+      ) : null}
+      {loading && !data ? (
+        <Card className="p-5">
+          <TableSkeleton rows={3} columns={3} />
+        </Card>
+      ) : (
+        <Card className="divide-y divide-line">
+          {items.length === 0 ? (
+            <p className="p-5 text-[12.5px] text-muted">{t('No custom fields yet.')}</p>
+          ) : (
+            items.map((definition) => (
+              <div
+                key={definition.id}
+                className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-ink">
+                    {definition.label}
+                    <Badge tone="gray">
+                      {t(
+                        CUSTOM_FIELD_TYPES.find((type) => type.value === definition.type)?.label ??
+                          'Text',
+                      )}
+                    </Badge>
+                    {definition.required ? <Badge tone="blue">{t('Required')}</Badge> : null}
+                    <Badge tone={definition.public ? 'green' : 'gray'}>
+                      {definition.public ? t('Public') : t('Internal')}
+                    </Badge>
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-faint">
+                    {definition.key}
+                    {definition.type === 'select' && definition.options.length > 0
+                      ? ` · ${definition.options.join(', ')}`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button size="sm" variant="secondary" icon="edit" onClick={() => openEdit(definition)}>
+                    {t('Edit')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="trash"
+                    aria-label={t('Delete field')}
+                    onClick={() => setDeleting(definition)}
+                  />
+                </div>
+              </div>
+            ))
+          )}
+        </Card>
+      )}
+
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setCreating(false);
+          setEditing(null);
+        }}
+        title={editing ? t('Edit field') : t('New field')}
+        description={t('Fields appear on the {entity} edit screen.', {
+          entity: entity === 'product' ? t('product') : t('customer'),
+        })}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setCreating(false);
+                setEditing(null);
+              }}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button variant="primary" loading={busy} onClick={save}>
+              {editing ? t('Save changes') : t('Create field')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {!editing ? (
+            <Field label={t('Field key')} hint={t('Stable identifier used by the API.')}>
+              <Input
+                value={form.key}
+                onChange={(event) => setForm((current) => ({ ...current, key: event.target.value }))}
+                placeholder="warranty_months"
+              />
+            </Field>
+          ) : null}
+          <Field label={t('Field label')}>
+            <Input
+              value={form.label}
+              onChange={(event) => setForm((current) => ({ ...current, label: event.target.value }))}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t('Field type')}>
+              <Select
+                value={form.type}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, type: event.target.value as CustomFieldType }))
+                }
+              >
+                {CUSTOM_FIELD_TYPES.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {t(type.label)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="space-y-2 pt-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-ink-soft">{t('Required')}</span>
+                <Switch
+                  checked={form.required}
+                  onChange={(checked) => setForm((current) => ({ ...current, required: checked }))}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-ink-soft">{t('Public')}</span>
+                <Switch
+                  checked={form.isPublic}
+                  onChange={(checked) => setForm((current) => ({ ...current, isPublic: checked }))}
+                />
+              </div>
+            </div>
+          </div>
+          {form.type === 'select' ? (
+            <Field label={t('Options')} hint={t('One option per line or comma separated.')}>
+              <Textarea
+                value={form.options}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, options: event.target.value }))
+                }
+              />
+            </Field>
+          ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        title={t('Delete field')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              {t('Cancel')}
+            </Button>
+            <Button variant="danger" loading={busy} onClick={remove}>
+              {t('Delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ink-soft">
+          {t('Remove')} <span className="font-medium text-ink">{deleting?.label}</span>?
+        </p>
+        <p className="mt-2 text-[12px] text-muted">
+          {t('Stored values for this field are deleted with it.')}
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
 function SettingsContent() {
   const { t } = useI18n();
   const router = useRouter();
@@ -1413,6 +1725,7 @@ function SettingsContent() {
         tabs={[
           { id: 'administrators', label: t('Administrators'), count: data?.items.length },
           { id: 'channels', label: t('Channels') },
+          { id: 'custom-fields', label: t('Custom fields') },
           { id: 'roles', label: t('Roles') },
           { id: 'api-keys', label: t('API keys') },
           { id: 'global', label: t('Global settings') },
@@ -1425,6 +1738,7 @@ function SettingsContent() {
       {tab === 'global' ? <GlobalSettingsTab /> : null}
       {tab === 'administrators' ? <AdministratorsTab /> : null}
       {tab === 'channels' ? <ChannelsTab /> : null}
+      {tab === 'custom-fields' ? <CustomFieldsTab /> : null}
       {tab === 'roles' ? <RolesTab /> : null}
       {tab === 'api-keys' ? <ApiKeysTab /> : null}
       {tab === 'system' ? <SystemTab /> : null}

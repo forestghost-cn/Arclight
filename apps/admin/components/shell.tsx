@@ -65,6 +65,12 @@ const NAV_SECTIONS: Array<{
       { href: '/taxes/', label: 'Taxes', icon: 'sliders' },
       { href: '/plugins/', label: 'Plugins', icon: 'puzzle' },
       { href: '/settings/?tab=api-keys', label: 'API keys', icon: 'lock', tab: 'api-keys' },
+      {
+        href: '/settings/?tab=custom-fields',
+        label: 'Custom fields',
+        icon: 'sliders',
+        tab: 'custom-fields',
+      },
       { href: '/settings/?tab=global', label: 'Global settings', icon: 'settings', tab: 'global' },
       { href: '/settings/?tab=administrators', label: 'Administrators', icon: 'shield', tab: 'administrators' },
       { href: '/settings/?tab=channels', label: 'Channels', icon: 'layers', tab: 'channels' },

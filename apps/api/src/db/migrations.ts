@@ -347,4 +347,43 @@ DROP TABLE IF EXISTS collection_translation;
 DROP TABLE IF EXISTS product_translation;
 `,
   },
+  {
+    version: '007',
+    name: 'custom_fields',
+    sql: `
+CREATE TABLE IF NOT EXISTS custom_field_def (
+  id serial PRIMARY KEY,
+  entity text NOT NULL,
+  key text NOT NULL,
+  label text NOT NULL,
+  type text NOT NULL DEFAULT 'text',
+  required boolean NOT NULL DEFAULT false,
+  options text NOT NULL DEFAULT '[]',
+  is_public boolean NOT NULL DEFAULT false,
+  position integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (entity, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_field_def_entity ON custom_field_def(entity);
+
+CREATE TABLE IF NOT EXISTS custom_field_value (
+  id serial PRIMARY KEY,
+  entity text NOT NULL,
+  entity_id integer NOT NULL,
+  key text NOT NULL,
+  value jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (entity, entity_id, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_field_value_entity
+  ON custom_field_value(entity, entity_id);
+`,
+    downSql: `
+DROP TABLE IF EXISTS custom_field_value;
+DROP TABLE IF EXISTS custom_field_def;
+`,
+  },
 ];

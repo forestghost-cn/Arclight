@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { DbService } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
 import { ChannelsService } from '../channels/channels.service';
+import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { escapeLike, iso, num, pagination, searchTerm } from '../common/http';
 import { CreateCustomerDto, UpdateCustomerDto } from './customers.dto';
 
@@ -11,6 +12,7 @@ export class CustomersService {
     private readonly db: DbService,
     private readonly cache: CacheService,
     private readonly channels: ChannelsService,
+    private readonly customFields: CustomFieldsService,
   ) {}
 
   async list(raw: Record<string, unknown>) {
@@ -146,6 +148,7 @@ export class CustomersService {
         placedAt: iso(order.placed_at),
       })),
       groups: groups.map((group) => ({ id: num(group.id), name: group.name })),
+      customFields: await this.customFields.valuesFor('customer', id),
     };
   }
 
@@ -176,6 +179,7 @@ export class CustomersService {
           ],
         );
       }
+      await this.customFields.saveValues(query, 'customer', customerId, dto.customFields);
       return customerId;
     });
     await this.cache.bump('dashboard');
@@ -198,12 +202,23 @@ export class CustomersService {
       args.push(id);
       await this.db.query(`UPDATE customer SET ${sets.join(', ')} WHERE id = $${args.length}`, args);
     }
+    if (dto.customFields !== undefined) {
+      await this.db.transaction((query) =>
+        this.customFields.saveValues(query, 'customer', id, dto.customFields),
+      );
+    }
     return this.getCustomer(id);
   }
 
   async delete(id: number) {
-    const rows = await this.db.query('DELETE FROM customer WHERE id = $1 RETURNING id', [id]);
-    if (rows.length === 0) throw new NotFoundException('Customer not found');
+    await this.db.transaction(async (query) => {
+      const rows = await query('DELETE FROM customer WHERE id = $1 RETURNING id', [id]);
+      if (rows.length === 0) throw new NotFoundException('Customer not found');
+      await query('DELETE FROM custom_field_value WHERE entity = $1 AND entity_id = $2', [
+        'customer',
+        id,
+      ]);
+    });
     await this.cache.bump('dashboard');
     return { ok: true };
   }

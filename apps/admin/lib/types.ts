@@ -87,6 +87,23 @@ export interface Translation {
   slug: string;
 }
 
+export type CustomFieldEntity = 'product' | 'customer';
+export type CustomFieldType = 'text' | 'number' | 'boolean' | 'select';
+export type CustomFieldValues = Record<string, string | number | boolean>;
+
+export interface CustomFieldDef {
+  id: number;
+  entity: CustomFieldEntity;
+  key: string;
+  label: string;
+  type: CustomFieldType;
+  required: boolean;
+  options: string[];
+  public: boolean;
+  position: number;
+  createdAt: string;
+}
+
 export interface ProductDetail {
   id: number;
   name: string;
@@ -95,6 +112,7 @@ export interface ProductDetail {
   language: string;
   defaultLanguage: string;
   translations: Translation[];
+  customFields: CustomFieldValues;
   enabled: boolean;
   featuredAsset: string | null;
   collectionId: number | null;
@@ -322,6 +340,7 @@ export interface CustomerListItem {
 
 export interface CustomerDetail extends Omit<CustomerListItem, 'groups'> {
   addresses: Address[];
+  customFields: CustomFieldValues;
   orders: Array<{
     id: number;
     code: string;

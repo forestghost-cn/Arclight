@@ -105,6 +105,8 @@ openssl rand -hex 32
   - **详情**：名称、slug、描述、集合（可多选）、启用开关、精选图片。
   - **变体**：逐行维护名称、SKU、价格、库存与启用；至少保留一个变体。
   - **属性（Facets）**：勾选属性值，用于前台筛选。
+  - **自定义字段**：按设置页定义动态生成表单，与商品一起保存；公开字段会出现在只读接口中。
+  - **Translations**：选择 ZH / DE / FR 维护译文，未填字段回退默认语言。
   - **媒体**：从资源库选择图片作为商品主图。
 - 集合是**多对多**关系：一个商品可同时属于多个集合，列表中会显示全部集合标签；`product.collection_id` 仅保留第一个集合以兼容旧数据。
 - 保存失败时错误会以 toast 展示（SKU 重复会提示唯一性冲突）。
@@ -113,6 +115,7 @@ openssl rand -hex 32
 
 - 新建属性（如 Color/Material），在详情中添加可选值并维护 code。
 - 删除属性会连带删除其属性值，并从商品上解除绑定。
+- 编辑弹窗内可按语言维护属性名称、slug 与描述，读取时按 `?language=` 回退默认语言。属性值本身暂不翻译。
 
 ### 3.4 集合（Collections）
 
@@ -120,7 +123,8 @@ openssl rand -hex 32
 - 新建子集合：行内「＋」按钮会预填当前行作为上级集合。
 - 父级下拉会排除自身与其所有后代，接口同样会拒绝自环与循环（400）。
 - 删除集合不会删除商品；其子集合会上移一级成为顶级集合，商品的该集合归属会被清除。
-- 接口：`GET /api/collections` 返回按路径排序的扁平列表（含 `parentId`、`depth`、`path`、`productCount`），前端据此渲染树形。
+- 集合编辑弹窗支持按语言维护名称、slug 与描述。
+- 接口：`GET /api/collections` 返回按路径排序的扁平列表（含 `parentId`、`depth`、`path`、`productCount`、`translations`），前端据此渲染树形。
 
 ### 3.5 资源库（Assets）
 
@@ -221,7 +225,8 @@ openssl rand -hex 32
 | --- | --- |
 | 全局设置 | 店铺名称/描述、客服邮箱与电话、默认货币与语言、订单号前缀、库存追踪开关与缺货阈值、是否允许缺货下单 |
 | 管理员 | 管理员列表、新建（邮箱 + 角色 + 临时密码 ≥ 8 位）、编辑、禁用、删除；系统始终保留至少一名启用状态的 superadmin |
-| 渠道 | 渠道名称、货币、默认语言、含税定价、客服邮箱、描述 |
+| 渠道 | 渠道列表（含商品/订单数量与默认标记）、新建、编辑、删除（默认渠道与仍有数据的渠道受保护） |
+| 自定义字段 | Product / Customer 字段定义：标签、key、类型（文本/数字/布尔/单选）、必填、公开与选项，可新建/编辑/删除 |
 | 角色 | superadmin / admin / viewer 的权限说明（只读） |
 | API 密钥 | 为脚本或集成创建只读/读写密钥，显示前缀与最近使用时间，可撤销；明文只在创建时返回一次 |
 | 系统 | 数据库驱动与连通性、缓存模式、队列统计、数据量、运行时版本/内存/uptime、队列最近任务 |
@@ -339,6 +344,56 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 | `GET /api/system/status` | admin | 运行状态、队列计数、失败任务与迁移版本 |
 | `POST /api/system/jobs/:id/retry` | admin | 重新入队一个失败任务 |
 
+### 3.17 多渠道（Channels）
+
+- 侧边栏顶部的渠道切换器决定当前工作区；选择保存在浏览器 `localStorage`，切换后页面会重新加载。
+- 每个请求通过 `x-channel-code` 请求头或 `?channel=` 查询参数指定渠道；未指定时使用默认渠道（`channel.is_default = true`，迁移会把最早的渠道设为默认）。
+- 商品、变体价格、订单、税率与配送方式都带 `channel_id`：切换到第二渠道后看不到第一渠道的商品与订单，商品/集合 slug、SKU、配送方式 code 按渠道唯一。
+- 每个渠道有独立的货币与默认语言，仪表盘指标、客户订单统计、通知列表与订单 CSV 导出均按当前渠道过滤。
+- 渠道在设置页「Channels」标签维护，可新建、编辑与删除；默认渠道不可删除，且仍有商品、订单、税率或配送方式的渠道会被拒绝删除（400 并给出占用数量）。
+- 缓存键与 API 密钥限流键都包含渠道，便于按渠道观察与限流。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/channels` | 登录用户 | 渠道列表（含商品/订单数量、默认标记） |
+| `POST /api/channels` | admin | 新建渠道（`code`、`name`、`currency`、`defaultLanguage` 等） |
+| `PATCH /api/channels/:id` | admin | 更新渠道名称、货币、语言、含税定价等 |
+| `DELETE /api/channels/:id` | admin | 删除空渠道（默认渠道与仍有数据的渠道会被拒绝） |
+
+### 3.18 多语言内容（Translations）
+
+- 商品、集合与属性支持人工译文，表结构分别为 `product_translation`、`collection_translation`、`facet_translation`，以 `(实体 id, language)` 唯一。
+- 商品详情新增「Translations」标签，选择 ZH / DE / FR 后填写名称、slug 与描述并保存；集合与属性的编辑弹窗内也有相同的翻译区域。
+- 读取接口传 `?language=de`（或调用方使用的语言）时返回对应译文；缺失的字段逐项回退到渠道默认语言的基础内容，因此默认语言行为与之前完全一致。
+- 商品搜索会同时匹配基础名称与当前语言译文；同一语言下的 slug 唯一，重复会返回 409。
+- 订单与客户不做翻译，订单行保存的是下单时的名称快照。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/products?language=de` | 登录用户 | 按语言返回商品列表（缺译文回退默认语言） |
+| `GET /api/products/:id?language=de` | 登录用户 | 商品详情，附带 `translations`、`language`、`defaultLanguage` |
+| `PUT /api/products/:id/translations/:language` | admin | 新增/覆盖商品译文（`name`、`description`、`slug`） |
+| `DELETE /api/products/:id/translations/:language` | admin | 删除商品译文 |
+| `PUT /api/collections/:id/translations/:language` | admin | 集合译文 |
+| `PUT /api/facets/:id/translations/:language` | admin | 属性译文 |
+
+### 3.19 自定义字段（Custom fields）
+
+- 自定义字段用于存放商品或客户的附加信息（如保修月数、VIP 等级），支持 `text`、`number`、`boolean`、`select` 四种类型，可设必填与「公开」。
+- **与 facet 的区别**：facet 是面向目录筛选的结构化属性（有可选值、可被商品勾选、会出现在筛选器）；自定义字段是实体级键值元数据，不参与筛选，适合运营侧的一次性信息。需要筛选请用 facet。
+- 定义在设置页「Custom fields」标签维护，可选择 Product fields / Customer fields，新建、编辑、删除；删除定义会同时删除已存储的值。
+- 商品详情的「Custom fields」标签与客户抽屉会动态渲染表单；商品字段随「Save changes」一起保存，客户字段单独点击「Save」保存。
+- 服务端校验：未定义的 key 返回 400（`Unknown custom field: …`），必填缺失返回 400，`number` 必须是数字，`select` 必须命中配置选项；仅提交部分字段时未提交的必填字段同样会被拒绝。
+- 只读接口 `GET /api/custom-fields/values/:entity/:id` 只输出 `is_public = true` 的字段，供集成方读取。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/custom-fields?entity=product` | 登录用户 | 字段定义列表（含 `entities` 与 `types` 元数据） |
+| `POST /api/custom-fields` | admin | 新建定义（`entity`、`key`、`label`、`type`、`required`、`options`、`isPublic`） |
+| `PATCH /api/custom-fields/:id` | admin | 更新标签、类型、必填、选项、公开与排序 |
+| `DELETE /api/custom-fields/:id` | admin | 删除定义及其存储值 |
+| `GET /api/custom-fields/values/:entity/:id` | 登录用户 | 只读公开字段值 |
+
 ---
 
 ## 4. 部署
@@ -414,8 +469,16 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | GET | `/api/health` | 公开健康检查（DB 不可用时 503） |
 | GET | `/api/dashboard?days=30` | 仪表盘数据 |
 | GET/POST | `/api/products` | 商品列表 / 新建 |
-| GET/PATCH/DELETE | `/api/products/:id` | 商品详情 / 更新 / 删除 |
+| GET/PATCH/DELETE | `/api/products/:id` | 商品详情（`?language=de` 返回译文）/ 更新 / 删除 |
+| PUT/DELETE | `/api/products/:id/translations/:language` | 维护商品译文（需 admin） |
 | POST | `/api/products/bulk` | 批量启用/停用/删除 |
+| PUT/DELETE | `/api/collections/:id/translations/:language` | 维护集合译文（需 admin） |
+| PUT/DELETE | `/api/facets/:id/translations/:language` | 维护属性译文（需 admin） |
+| GET/POST | `/api/custom-fields` | 自定义字段定义列表 / 新建（需 admin） |
+| PATCH/DELETE | `/api/custom-fields/:id` | 更新 / 删除字段定义（需 admin） |
+| GET | `/api/custom-fields/values/:entity/:id` | 只读公开字段值 |
+| GET/POST | `/api/channels` | 渠道列表 / 新建（需 admin） |
+| PATCH/DELETE | `/api/channels/:id` | 更新 / 删除渠道（需 admin，默认渠道与有数据渠道受保护） |
 | GET/POST | `/api/collections` | 集合树形列表 / 新建（可带 `parentId`） |
 | PATCH/DELETE | `/api/collections/:id` | 更新（可改 `parentId`）/ 删除 |
 | GET | `/api/orders` | 订单列表（`state`、`search`、`page`、`pageSize`） |
@@ -434,3 +497,5 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | DELETE | `/api/api-keys/:id` | 撤销 API 密钥（需 admin） |
 
 所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。除登录与健康检查外，`x-api-key` 或 `Authorization: Bearer ak_…` 也可作为凭证，权限由密钥角色决定。
+
+渠道相关接口通过 `x-channel-code: <code>` 请求头或 `?channel=<code>` 指定渠道，缺省使用默认渠道；未知渠道返回 400。内容接口通过 `?language=<code>` 指定返回语言，缺译文时回退渠道默认语言。

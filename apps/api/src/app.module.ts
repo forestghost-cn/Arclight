@@ -4,6 +4,7 @@ import { DbModule } from './db/db.module';
 import { InfraModule } from './infra/infra.module';
 import { ChannelsModule } from './channels/channels.module';
 import { ChannelMiddleware } from './channels/channels.middleware';
+import { CustomFieldsModule } from './custom-fields/custom-fields.module';
 import { AuthModule } from './auth/auth.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { OrdersModule } from './orders/orders.module';
@@ -29,6 +30,7 @@ import { AppController } from './app.controller';
     DbModule,
     InfraModule,
     ChannelsModule,
+    CustomFieldsModule,
     AuthModule,
     CatalogModule,
     OrdersModule,

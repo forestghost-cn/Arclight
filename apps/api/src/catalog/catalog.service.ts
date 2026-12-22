@@ -8,6 +8,7 @@ import { DbService, type QueryExecutor } from '../db/db.service';
 import { CacheService } from '../infra/cache.service';
 import { QueueService } from '../infra/queue.service';
 import { ChannelsService } from '../channels/channels.service';
+import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { escapeLike, iso, num, pagination, slugify, searchTerm } from '../common/http';
 import {
   CreateCollectionDto,
@@ -34,6 +35,7 @@ export class CatalogService {
     private readonly cache: CacheService,
     private readonly queue: QueueService,
     private readonly channels: ChannelsService,
+    private readonly customFields: CustomFieldsService,
   ) {}
 
   private async invalidate(): Promise<void> {
@@ -267,6 +269,7 @@ export class CatalogService {
        WHERE product_id = $1 ORDER BY language ASC`,
       [id],
     );
+    const customFields = await this.customFields.valuesFor('product', id);
     return {
       id: num(row.id),
       name: row.localized_name ?? row.name,
@@ -290,6 +293,7 @@ export class CatalogService {
         name: item.name,
         slug: item.slug,
       })),
+      customFields,
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
       variants: variants.map((variant) => ({
@@ -362,6 +366,7 @@ export class CatalogService {
             ],
           );
         }
+        await this.customFields.saveValues(query, 'product', id, dto.customFields);
         return id;
       });
     } catch (error) {
@@ -501,6 +506,12 @@ export class CatalogService {
       }
     }
 
+    if (dto.customFields !== undefined) {
+      await this.db.transaction((query) =>
+        this.customFields.saveValues(query, 'product', id, dto.customFields),
+      );
+    }
+
     await this.invalidate();
     await this.queue.enqueue('catalog.reindex', { productId: id });
     return this.getProduct(id);
@@ -508,11 +519,17 @@ export class CatalogService {
 
   async deleteProduct(id: number) {
     const channelId = await this.channels.activeId();
-    const rows = await this.db.query(
-      'DELETE FROM product WHERE id = $1 AND channel_id = $2 RETURNING id',
-      [id, channelId],
-    );
-    if (rows.length === 0) throw new NotFoundException('Product not found');
+    await this.db.transaction(async (query) => {
+      await query('DELETE FROM custom_field_value WHERE entity = $1 AND entity_id = $2', [
+        'product',
+        id,
+      ]);
+      const rows = await query(
+        'DELETE FROM product WHERE id = $1 AND channel_id = $2 RETURNING id',
+        [id, channelId],
+      );
+      if (rows.length === 0) throw new NotFoundException('Product not found');
+    });
     await this.invalidate();
     return { ok: true };
   }
@@ -531,9 +548,19 @@ export class CatalogService {
   async bulkDelete(ids: number[]) {
     if (ids.length === 0) return { deleted: 0 };
     const channelId = await this.channels.activeId();
-    await this.db.query('DELETE FROM product WHERE id = ANY($1) AND channel_id = $2', [ids, channelId]);
+    const removed = await this.db.query<{ id: number }>(
+      'DELETE FROM product WHERE id = ANY($1) AND channel_id = $2 RETURNING id',
+      [ids, channelId],
+    );
+    const deletedIds = removed.map((row) => num(row.id));
+    if (deletedIds.length > 0) {
+      await this.db.query(
+        "DELETE FROM custom_field_value WHERE entity = 'product' AND entity_id = ANY($1)",
+        [deletedIds],
+      );
+    }
     await this.invalidate();
-    return { deleted: ids.length };
+    return { deleted: deletedIds.length };
   }
 
   async listCollections(raw: Record<string, unknown> = {}) {
