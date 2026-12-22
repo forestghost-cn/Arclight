@@ -82,7 +82,7 @@ export const ORDER_STATES = [
 /** Order edits are only allowed while nothing has been paid or shipped. */
 const EDITABLE_STATES = ['Draft', 'ArrangingPayment'];
 
-interface LineRequest {
+export interface LineRequest {
   sku: string;
   quantity: number;
 }
@@ -226,6 +226,45 @@ export class OrdersService {
     );
     if (!row) throw new NotFoundException('Order not found');
     return row;
+  }
+
+  /**
+   * Resolves an order for a signed payment callback. The lookup is deliberately
+   * not channel-scoped: the callback authenticates with a shared secret and must
+   * be able to reach orders from any storefront.
+   */
+  async findForPayment(reference: { orderId?: number; orderCode?: string }) {
+    const row = reference.orderId
+      ? await this.db.queryOne<{
+          id: number;
+          code: string;
+          channel_id: number;
+          state: string;
+          payment_state: string;
+        }>(
+          'SELECT id, code, channel_id, state, payment_state FROM shop_order WHERE id = $1',
+          [reference.orderId],
+        )
+      : reference.orderCode
+        ? await this.db.queryOne<{
+            id: number;
+            code: string;
+            channel_id: number;
+            state: string;
+            payment_state: string;
+          }>(
+            'SELECT id, code, channel_id, state, payment_state FROM shop_order WHERE code = $1',
+            [reference.orderCode],
+          )
+        : null;
+    if (!row) return null;
+    return {
+      id: num(row.id),
+      code: row.code,
+      channelId: num(row.channel_id),
+      state: row.state,
+      paymentState: row.payment_state,
+    };
   }
 
   transitionsFor(state: string): Transition[] {
@@ -517,6 +556,39 @@ export class OrdersService {
     });
   }
 
+  /**
+   * Price-only entry point for the public storefront. It runs the exact same
+   * validation and promotion engine as order creation but persists nothing.
+   */
+  async quote(input: {
+    lines: LineRequest[];
+    customerEmail?: string;
+    shippingMethodCode?: string;
+    couponCodes?: string[];
+  }) {
+    const lines = await this.buildPricingLines(input.lines);
+    const customerId = input.customerEmail
+      ? await this.customerIdByEmail(input.customerEmail)
+      : null;
+    const priced = await this.priceLines(lines, {
+      customerId,
+      shippingMethodCode: input.shippingMethodCode,
+      couponCodes: input.couponCodes,
+    });
+    const channel = await this.channels.active();
+    return { ...priced, currency: channel.currency || 'USD' };
+  }
+
+  private async customerIdByEmail(email?: string): Promise<number | null> {
+    const normalized = email?.trim().toLowerCase();
+    if (!normalized) return null;
+    const row = await this.db.queryOne<{ id: number }>(
+      'SELECT id FROM customer WHERE lower(email) = $1',
+      [normalized],
+    );
+    return row ? num(row.id) : null;
+  }
+
   private async resolveCustomer(input: CreateOrderInput): Promise<number> {
     if (input.customerId) {
       const existing = await this.db.queryOne<{ id: number }>(
@@ -588,7 +660,7 @@ export class OrdersService {
     );
   }
 
-  async createOrder(input: CreateOrderInput, user: AuthUser) {
+  async createOrder(input: CreateOrderInput, user: Pick<AuthUser, 'name'>) {
     const lines = await this.buildPricingLines(input.lines);
     const customerId = await this.resolveCustomer(input);
     const priced = await this.priceLines(lines, {
@@ -746,7 +818,12 @@ export class OrdersService {
     return this.getOrder(id);
   }
 
-  async transition(id: number, transitionId: string, note: string | undefined, user: AuthUser) {
+  async transition(
+    id: number,
+    transitionId: string,
+    note: string | undefined,
+    user: Pick<AuthUser, 'name'>,
+  ) {
     const order = await this.loadOrder(id);
     const transition = this.transitionsFor(order.state).find((item) => item.id === transitionId);
     if (!transition) {

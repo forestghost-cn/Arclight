@@ -19,10 +19,12 @@
 | 配置 | 配送方式、支付方式、税费（分类 + 税率）、全局设置、多渠道（数据隔离/切换器/删除保护）、自定义字段、Webhook 端点与投递记录 |
 | 插件 | 插件清单声明化（权限/依赖/路由/导航/任务/配置 schema）、安装校验依赖、插件配置、导航由接口下发 |
 | 系统 | 管理员与角色、API 密钥（`x-api-key`，权限点/过期/限流）、迁移版本、失败任务重试、运行时/数据库/缓存/队列诊断 |
+| 对外接口 | 公开只读 `storefront` API（商品/集合/属性/库存状态，独立限流与缓存）、购物车、结算下单、支付回调（HMAC 签名 + 事件幂等） |
 
 - 多渠道：商品、价格、订单、税率与配送方式按渠道隔离，`x-channel-code` / `?channel=` 指定渠道，侧边栏可切换；默认渠道行为与单渠道安装一致
 - 多语言内容：商品、集合、属性支持人工译文（`?language=` 读取、缺译文回退默认语言），订单与客户不翻译
 - 自定义字段：商品/客户动态表单（文本/数字/布尔/单选），支持必填、选项校验与公开字段只读输出；需要筛选的属性请使用 facet
+- 公开店铺接口：`/api/storefront/*` 无需登录，仅输出公开字段；商品/集合/属性响应带 `X-Arclight-Cache`，独立 IP+渠道限流；购物车与结算复用订单域计价，订单直接出现在后台；支付回调走 HMAC-SHA256 签名与 `payment_event` 事件幂等
 - 多语言：默认英文，右上角可切换中文，选择持久化在 `localStorage`
 - 鉴权：Cookie 会话 + JWT（`httpOnly`、`sameSite=lax`）、角色 `superadmin / admin / viewer`
 - 审计友好：订单流转写入 `order_event`，管理端展示可追溯时间线
@@ -80,6 +82,9 @@ npm run dev:admin
 | `ADMIN_DIST` | `apps/api/dist/public` | 管理端静态目录 |
 | `CORS_ORIGINS` | `http://localhost:3000` | 允许的跨域来源，逗号分隔 |
 | `COOKIE_SECURE` | 生产 `true` | 会话 Cookie 是否仅 HTTPS |
+| `STOREFRONT_RATE_LIMIT_PER_MINUTE` | `120` | 公开店铺接口每 IP+渠道每分钟请求上限，`0` 关闭限流 |
+| `STOREFRONT_CACHE_TTL` | `30` | 店铺只读接口缓存秒数 |
+| `STOREFRONT_PAYMENT_SECRET` | 开发有默认值，生产为空 | 支付回调 HMAC 密钥；生产留空时回调接口返回 503 |
 
 生产启动示例：
 
@@ -100,6 +105,7 @@ apps/api/src/
   catalog/        商品与变体
   facets/ collections/ assets/
   orders/         订单、状态机、履约、退款、事件、库存
+  storefront/     公开店铺 API：目录只读、购物车、结算、支付回调
   pricing/        促销条件/动作与订单计价
   notifications/  交易邮件出站箱（模板、SMTP 投递、重发）
   webhooks/       Webhook 端点、HMAC 签名与投递记录
@@ -129,6 +135,7 @@ scripts/          管理端产物复制脚本
 
 - 生产环境缺少 `JWT_SECRET` 会直接阻止启动；演示播种需显式开启
 - 写接口均受角色守卫保护，只读账号无法执行变更
+- `/api/storefront/*` 为公开接口，只返回公开字段；不暴露成本、内部备注或精确库存，也不复用后台守卫与限流桶
 - 订单流转使用状态乐观锁与事务，避免重复结算/发货与库存错账
 - 静态资源缺失返回 404，HTML 使用 `no-cache`，避免构建更新后的白屏
 - 数据库口令与密钥请通过环境变量注入，不要提交到仓库

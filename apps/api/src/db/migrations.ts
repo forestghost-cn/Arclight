@@ -386,4 +386,52 @@ DROP TABLE IF EXISTS custom_field_value;
 DROP TABLE IF EXISTS custom_field_def;
 `,
   },
+  {
+    version: '008',
+    name: 'storefront',
+    sql: `
+CREATE TABLE IF NOT EXISTS storefront_cart (
+  token text PRIMARY KEY,
+  channel_id integer NOT NULL REFERENCES channel(id) ON DELETE CASCADE,
+  customer_email text,
+  coupon_codes text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_storefront_cart_channel
+  ON storefront_cart(channel_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS storefront_cart_line (
+  id serial PRIMARY KEY,
+  cart_token text NOT NULL REFERENCES storefront_cart(token) ON DELETE CASCADE,
+  sku text NOT NULL,
+  quantity integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (cart_token, sku)
+);
+
+CREATE INDEX IF NOT EXISTS idx_storefront_cart_line_token
+  ON storefront_cart_line(cart_token);
+
+CREATE TABLE IF NOT EXISTS payment_event (
+  id serial PRIMARY KEY,
+  provider text NOT NULL DEFAULT 'arclight',
+  event_id text NOT NULL UNIQUE,
+  order_id integer REFERENCES shop_order(id) ON DELETE SET NULL,
+  type text NOT NULL,
+  status text NOT NULL DEFAULT 'processed',
+  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_event_order ON payment_event(order_id);
+`,
+    downSql: `
+DROP TABLE IF EXISTS payment_event;
+DROP TABLE IF EXISTS storefront_cart_line;
+DROP TABLE IF EXISTS storefront_cart;
+`,
+  },
 ];

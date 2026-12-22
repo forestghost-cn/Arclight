@@ -55,6 +55,9 @@ npm run dev:admin      # 只跑管理端（3000 端口，API 走 3001）
 | `ADMIN_DIST` | `apps/api/dist/public` | 管理端静态文件目录 |
 | `CORS_ORIGINS` | `http://localhost:3000` | 允许的跨域来源，逗号分隔 |
 | `COOKIE_SECURE` | 生产 `true` | 会话 Cookie 是否仅 HTTPS |
+| `STOREFRONT_RATE_LIMIT_PER_MINUTE` | `120` | 公开店铺接口每 IP+渠道每分钟上限，`0` 关闭 |
+| `STOREFRONT_CACHE_TTL` | `30` | 店铺只读接口缓存秒数 |
+| `STOREFRONT_PAYMENT_SECRET` | 开发有默认值，生产为空 | 支付回调 HMAC 密钥；生产留空时回调返回 503 |
 
 生成密钥：
 
@@ -364,14 +367,14 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 
 - 商品、集合与属性支持人工译文，表结构分别为 `product_translation`、`collection_translation`、`facet_translation`，以 `(实体 id, language)` 唯一。
 - 商品详情新增「Translations」标签，选择 ZH / EN 后填写名称、slug 与描述并保存；集合与属性的编辑弹窗内也有相同的翻译区域。内容语言固定为 `en` 与 `zh`，其他语言代码会被接口拒绝（400）。
-- 读取接口传 `?language=de`（或调用方使用的语言）时返回对应译文；缺失的字段逐项回退到渠道默认语言的基础内容，因此默认语言行为与之前完全一致。
+- 读取接口传 `?language=zh` 时返回对应译文；缺失的字段逐项回退到渠道默认语言的基础内容，因此默认语言行为与之前完全一致。
 - 商品搜索会同时匹配基础名称与当前语言译文；同一语言下的 slug 唯一，重复会返回 409。
 - 订单与客户不做翻译，订单行保存的是下单时的名称快照。
 
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
-| `GET /api/products?language=de` | 登录用户 | 按语言返回商品列表（缺译文回退默认语言） |
-| `GET /api/products/:id?language=de` | 登录用户 | 商品详情，附带 `translations`、`language`、`defaultLanguage` |
+| `GET /api/products?language=zh` | 登录用户 | 按语言返回商品列表（缺译文回退默认语言） |
+| `GET /api/products/:id?language=zh` | 登录用户 | 商品详情，附带 `translations`、`language`、`defaultLanguage` |
 | `PUT /api/products/:id/translations/:language` | admin | 新增/覆盖商品译文（`name`、`description`、`slug`） |
 | `DELETE /api/products/:id/translations/:language` | admin | 删除商品译文 |
 | `PUT /api/collections/:id/translations/:language` | admin | 集合译文 |
@@ -393,6 +396,57 @@ curl -H "Authorization: Bearer ak_xxxxxxxx" http://localhost:3001/api/orders
 | `PATCH /api/custom-fields/:id` | admin | 更新标签、类型、必填、选项、公开与排序 |
 | `DELETE /api/custom-fields/:id` | admin | 删除定义及其存储值 |
 | `GET /api/custom-fields/values/:entity/:id` | 登录用户 | 只读公开字段值 |
+
+### 3.20 公开店铺 API（Storefront）
+
+`/api/storefront/*` 是给前端店铺使用的公开接口，**不需要登录**，也不复用后台守卫；访问范围仍由 `x-channel-code` / `?channel=` 决定，未指定时为默认渠道。
+
+- 只读目录：商品列表/详情、集合树、属性与库存状态。响应只包含公开字段（名称、slug、描述、图片、价格区间、集合、属性、公开自定义字段），不返回成本、内部备注、精确库存或 `enabled` 等后台字段。
+- 缓存：只读接口按「渠道 + 语言 + 参数 + 目录版本」缓存 `STOREFRONT_CACHE_TTL` 秒，命中时响应头 `X-Arclight-Cache: HIT`，回源为 `MISS`；商品/订单变更会 bump 目录版本，无需手工清理。
+- 限流：独立的 IP+渠道桶（`STOREFRONT_RATE_LIMIT_PER_MINUTE`，默认 120/分钟），与后台登录/API 密钥限流互不影响；超限返回 429 与 `Retry-After: 60`，响应头 `X-RateLimit-Limit` 给出当前上限。
+- 语言：只接受 `en` / `zh`，其他值回退渠道默认语言；缺译文时逐字段回退基础内容。
+- 购物车：`POST /carts` 返回不可猜测的 `token`，后续通过路径中的 token 读写；购物车按渠道隔离，30 天未活动的购物车会在新建购物车时顺带清理。
+- 结算：`POST /checkout` 复用订单域服务（`OrdersService.createOrder` + `placeOrder`），促销、税费与库存计算与后台完全一致；成功后订单以 `ArrangingPayment` 出现在后台订单列表，购物车被删除。`checkout` 可直接传 `lines`，也可传 `cartToken` 复用购物车内容。
+- 支付回调：`POST /payments/callback` 使用 `x-arclight-signature: <hex>`，对**原始请求体**做 HMAC-SHA256（密钥 `STOREFRONT_PAYMENT_SECRET`）。事件写入 `payment_event`，相同 `eventId` 重放返回 `alreadyProcessed: true` 且不会重复流转或扣减库存；`authorized` 推进到 `PaymentAuthorized`，`settled` 继续推进到 `PaymentSettled`，`failed` 取消订单并回补库存。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/storefront/products` | 公开 | 商品列表；`search`、`collection`（slug）、`facetValueIds`、`sort`、`page`、`pageSize`、`language` |
+| `GET /api/storefront/products/:slug` | 公开 | 商品详情（支持译文 slug），含变体、集合、属性与公开自定义字段 |
+| `GET /api/storefront/collections` | 公开 | 集合树与已上架商品数 |
+| `GET /api/storefront/facets` | 公开 | 属性、属性值与已上架商品数 |
+| `GET /api/storefront/stock?skus=A,B` | 公开 | 库存状态（`in-stock` / `out-of-stock` / `unknown`），不含数量 |
+| `POST /api/storefront/carts` | 公开 | 新建购物车，返回 `token` |
+| `GET /api/storefront/carts/:token` | 公开 | 购物车与实时报价（与后台同一计价引擎） |
+| `PATCH /api/storefront/carts/:token` | 公开 | 设置邮箱或优惠码 |
+| `POST /api/storefront/carts/:token/lines` | 公开 | 添加行（同 SKU 累加，单行上限 99） |
+| `PATCH /api/storefront/carts/:token/lines/:sku` | 公开 | 修改数量（`0` 删除该行） |
+| `DELETE /api/storefront/carts/:token/lines/:sku` | 公开 | 删除行 |
+| `POST /api/storefront/checkout` | 公开 | 下单并占库；`cartToken` 或 `lines` 二选一，必填邮箱 |
+| `POST /api/storefront/payments/callback` | HMAC 签名 | 支付事件回调（`eventId`、`type`、`orderId`/`orderCode`） |
+
+示例（本地开发）：
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3001/api/storefront/carts \
+  -H 'content-type: application/json' -d '{"customerEmail":"shopper@example.com"}' | jq -r .token)
+
+curl -s -X POST "http://localhost:3001/api/storefront/carts/$TOKEN/lines" \
+  -H 'content-type: application/json' -d '{"sku":"NIMWIRHEA-01","quantity":2}'
+
+curl -s -X POST http://localhost:3001/api/storefront/checkout \
+  -H 'content-type: application/json' \
+  -d "{\"cartToken\":\"$TOKEN\",\"shippingMethodCode\":\"standard-shipping\"}"
+```
+
+签名回调：
+
+```bash
+BODY='{"eventId":"evt-1","orderCode":"ARC-100129","type":"settled"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$STOREFRONT_PAYMENT_SECRET" -r | cut -d' ' -f1)
+curl -s -X POST http://localhost:3001/api/storefront/payments/callback \
+  -H 'content-type: application/json' -H "x-arclight-signature: $SIG" -d "$BODY"
+```
 
 ---
 
@@ -446,6 +500,9 @@ node apps/api/dist/main.js
 | 系统页显示缓存 `memory` | 未配置 `REDIS_URL` 或 Redis 不可达，属降级模式 |
 | 中文界面仍出现英文 | 该文案为接口数据（商品名、状态枚举以外的字段），或字典缺失；英文为兜底 |
 | 数据库慢查询 | 检查 `order_event`、`customer`、`asset`、`product(featured_asset)` 等索引是否存在（启动时自动创建） |
+| 店铺接口返回 429 | 达到 `STOREFRONT_RATE_LIMIT_PER_MINUTE`（按 IP+渠道计），等待 `Retry-After` 秒或调高上限 |
+| 支付回调 401 / 503 | 401 为签名不匹配（对原始 body 计算 HMAC，需带 `x-arclight-signature`）；503 为生产未设置 `STOREFRONT_PAYMENT_SECRET` |
+| 支付回调返回 `alreadyProcessed` | 相同 `eventId` 已处理过，属幂等保护，不会重复结算 |
 
 日志定位：
 
@@ -495,7 +552,10 @@ grep -E "\[Bootstrap\]|\[DbService\]|ERROR" api.log
 | POST | `/api/notifications/:id/resend` | 重发邮件（需 admin） |
 | GET/POST | `/api/api-keys` | API 密钥列表 / 创建（需 admin，明文仅返回一次） |
 | DELETE | `/api/api-keys/:id` | 撤销 API 密钥（需 admin） |
+| GET | `/api/storefront/products` 等 | 公开店铺只读接口（商品/集合/属性/库存，详见 3.20） |
+| POST | `/api/storefront/carts`、`/api/storefront/checkout` | 公开购物车与结算下单 |
+| POST | `/api/storefront/payments/callback` | 支付回调（HMAC 签名 + `payment_event` 幂等） |
 
-所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000。除登录与健康检查外，`x-api-key` 或 `Authorization: Bearer ak_…` 也可作为凭证，权限由密钥角色决定。
+除 `/api/storefront/*` 与健康检查外，所有接口默认需要登录；写操作需要 `admin` 或更高角色。分页参数 `pageSize` 上限 100，`page` 上限 1000（店铺接口 `pageSize` 可为 1–100）。除登录与健康检查外，`x-api-key` 或 `Authorization: Bearer ak_…` 也可作为凭证，权限由密钥角色决定。
 
-渠道相关接口通过 `x-channel-code: <code>` 请求头或 `?channel=<code>` 指定渠道，缺省使用默认渠道；未知渠道返回 400。内容接口通过 `?language=<code>` 指定返回语言，缺译文时回退渠道默认语言。
+渠道相关接口通过 `x-channel-code: <code>` 请求头或 `?channel=<code>` 指定渠道，缺省使用默认渠道；未知渠道返回 400。内容接口通过 `?language=<code>` 指定返回语言（仅 `en` / `zh`），缺译文时回退渠道默认语言。公开店铺接口独立限流，超限返回 429。

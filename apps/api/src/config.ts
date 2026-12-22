@@ -50,5 +50,15 @@ export const config = {
     .map((value) => value.trim())
     .filter(Boolean),
   cookieSecure: bool(process.env.COOKIE_SECURE, isProd),
+  /** Public storefront API. A rate limit of 0 disables the limiter. */
+  storefront: {
+    rateLimitPerMinute: Number(process.env.STOREFRONT_RATE_LIMIT_PER_MINUTE || 120),
+    cacheTtlSeconds: Number(process.env.STOREFRONT_CACHE_TTL || 30),
+    /** HMAC secret for payment callbacks. Empty disables the callback endpoint. */
+    paymentSecret: (
+      process.env.STOREFRONT_PAYMENT_SECRET ||
+      (isProd ? '' : 'arclight-storefront-dev-secret')
+    ).trim(),
+  },
   nodeEnv: process.env.NODE_ENV || 'development',
 };

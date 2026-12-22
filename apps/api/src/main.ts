@@ -12,6 +12,8 @@ import { AllExceptionsFilter, accessLog } from './common/observability';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    // Payment callbacks verify an HMAC over the exact bytes the provider sent.
+    rawBody: true,
     logger: ['error', 'warn', 'log'],
   });
 
